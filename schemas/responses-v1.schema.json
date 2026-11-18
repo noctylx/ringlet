@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Ringlet v1 response contracts",
+  "definitions": {
+    "MessageState": {"type":"string","enum":["pending","sending","retrying","accepted","partial","failed","expired"]},
+    "DeliveryState": {"type":"string","enum":["pending","sending","retrying","accepted","failed","expired"]},
+    "Submission": {
+      "type":"object","additionalProperties":false,
+      "required":["id","duplicate","status","destinations","expires_at"],
+      "properties": {
+        "id":{"type":"string","pattern":"^msg_[a-f0-9-]+$"},
+        "duplicate":{"type":"boolean"},
+        "status":{"type":"string","enum":["queued","pending","sending","retrying","accepted","partial","failed","expired"]},
+        "destinations":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string"}},
+        "expires_at":{"type":"string","format":"date-time"}
+      }
+    },
+    "Delivery": {
+      "type":"object","additionalProperties":false,
+      "required":["id","destination","status","attempts","deadline_at"],
+      "properties":{
+        "id":{"type":"string","pattern":"^del_[a-f0-9-]+$"},
+        "destination":{"type":"string"},
+        "status":{"$ref":"#/definitions/DeliveryState"},
+        "attempts":{"type":"integer","minimum":0},
+        "deadline_at":{"type":"string","format":"date-time"},
+        "next_attempt_at":{"type":"string","format":"date-time"},
+        "accepted_at":{"type":"string","format":"date-time"},
+        "last_error":{"type":"object","additionalProperties":false,"required":["code"],"properties":{"code":{"type":"string","pattern":"^[a-z][a-z0-9_]{0,63}$"}}}
+      }
+    },
+    "MessageStatus": {
+      "type":"object","additionalProperties":false,
+      "required":["id","status","created_at","expires_at","deliveries"],
+      "properties":{
+        "id":{"type":"string","pattern":"^msg_[a-f0-9-]+$"},
+        "status":{"$ref":"#/definitions/MessageState"},
+        "created_at":{"type":"string","format":"date-time"},
+        "expires_at":{"type":"string","format":"date-time"},
+        "deliveries":{"type":"array","minItems":1,"maxItems":32,"items":{"$ref":"#/definitions/Delivery"}}
+      }
+    },
+    "Error": {
+      "type":"object","additionalProperties":false,"required":["error","request_id"],
+      "properties":{
+        "error":{"type":"object","additionalProperties":false,"required":["code"],"properties":{
+          "code":{"type":"string","enum":["invalid_request","invalid_message","unauthorized","not_found","idempotency_conflict","message_pruned","payload_too_large","unsupported_media_type","no_route","unsupported_content","rate_limited","queue_unavailable"]},
+          "message_id":{"type":"string","pattern":"^msg_[a-f0-9-]+$","description":"Original ID, only returned for message_pruned."}
+        }},
+        "request_id":{"type":"string","pattern":"^req_[a-f0-9-]+$"}
+      }
+    },
+    "Health":{"type":"object","additionalProperties":false,"required":["status"],"properties":{"status":{"type":"string","enum":["alive","ready","unavailable"]}}}
+  }
+}

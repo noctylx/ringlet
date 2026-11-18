@@ -1,0 +1,29 @@
+{
+  "type": "agent.run.completed",
+  "title": "Agent 执行完成",
+  "subtitle": "sample-agent · sandbox",
+  "body": "示例 Agent 已完成文档整理，生成 3 份草稿。",
+  "format": "text",
+  "severity": "info",
+  "tags": [
+    "agent",
+    "sandbox"
+  ],
+  "url": "https://example.com/agent/runs/sample-run-001",
+  "occurred_at": "2030-01-02T03:04:05Z",
+  "expires_in_seconds": 1800,
+  "subject": "agent:sample-agent",
+  "correlation_id": "sample-run-001",
+  "metadata": {
+    "environment": "sandbox",
+    "agent": "sample-agent",
+    "attempt": 1
+  },
+  "extensions": {
+    "com.example.agent": {
+      "run_id": "sample-run-001",
+      "duration_seconds": 42,
+      "artifact_count": 3
+    }
+  }
+}

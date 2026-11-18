@@ -1,0 +1,5 @@
+{
+  "type": "agent.run.completed",
+  "title": "Agent 执行完成",
+  "body": "示例 Agent 已生成文档草稿。"
+}

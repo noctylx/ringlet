@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { Ajv } from 'ajv';
+import addFormats from 'ajv-formats';
+import { parseConfig } from '../src/config.js';
+import { createHub } from '../src/hub.js';
+import { createApp } from '../src/app.js';
+import responseSchema from '../schemas/responses-v1.schema.json' with { type: 'json' };
+import { buildOpenApi } from '../scripts/openapi.mjs';
+
+const closes: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); });
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(),'ringlet-protocol-')); closes.push(() => rmSync(dir,{recursive:true,force:true}));
+  const token = ['protocol','test','source'].join('-'); writeFileSync(join(dir,'hash'),createHash('sha256').update(token).digest('hex'));
+  const config = parseConfig({storage:{path:'./queue.sqlite'},sources:{app:{token_hash_file:'./hash',allowed_destinations:['hook'],rate_limit_per_minute:1}},destinations:{hook:{provider:'webhook',identity_version:'1',options:{url:'https://example.com/hook'}}},routes:[{id:'all',match:{source:'app'},send_to:['hook']}]},dir);
+  let now=1000; const hub=createHub(config,{now:()=>now}); closes.push(()=>hub.close()); const app=createApp(hub); closes.push(()=>app.close());
+  return {hub,app,token,headers:{authorization:`Bearer ${token}`,'idempotency-key':'example-event'}, advance(ms:number){now+=ms;}};
+}
+const event={type:'agent.run.completed',title:'Example',body:'Body'};
+const ajv=new Ajv({strict:false}); (addFormats as any)(ajv); ajv.addSchema(responseSchema,'responses');
+function conforms(name:string,value:unknown) { const validate=ajv.compile({$ref:`responses#/definitions/${name}`}); expect(validate(value),JSON.stringify(validate.errors)).toBe(true); }
+
+describe('HTTP v1 wire contract',()=>{
+  it('uses server generated request IDs, no-store and one error envelope for all errors',async()=>{
+    const {app,headers,token}=fixture();
+    const requests=[
+      {method:'POST' as const,url:'/v1/messages',payload:event},
+      {method:'POST' as const,url:'/v1/messages',headers,payload:{...event,source:'spoof'}},
+      {method:'POST' as const,url:'/v1/messages',headers:{...headers,'content-type':'application/json'},payload:'{'},
+      {method:'GET' as const,url:'/unknown'},
+      {method:'GET' as const,url:'/v1/messages/not-found',headers},
+    ];
+    for(const request of requests){
+      const r=await app.inject({...request,headers:{...request.headers,'x-request-id':'client-input'}});
+      conforms('Error',r.json()); expect(r.headers['x-request-id']).toMatch(/^req_[a-f0-9-]+$/);
+      expect(r.json().request_id).toBe(r.headers['x-request-id']); expect(r.headers['cache-control']).toBe('no-store');
+      expect(r.body).not.toContain(token);expect(r.body).not.toContain('spoof');expect(r.json().request_id).not.toBe('client-input');
+    }
+  });
+  it('requires JSON, accepts case-insensitive Bearer, and advertises its challenge',async()=>{
+    const {app,headers,token}=fixture();
+    const plain=await app.inject({method:'POST',url:'/v1/messages',headers:{...headers,'content-type':'text/plain'},payload:JSON.stringify(event)});
+    expect(plain.statusCode).toBe(415);expect(plain.json().error.code).toBe('unsupported_media_type');conforms('Error',plain.json());
+    const unauthorized=await app.inject({method:'POST',url:'/v1/messages',payload:event});
+    expect(unauthorized.headers['www-authenticate']).toBe('Bearer realm="ringlet"');
+    const r=await app.inject({method:'POST',url:'/v1/messages',headers:{...headers,authorization:`bearer ${token}`},payload:event});
+    expect(r.statusCode).toBe(202);conforms('Submission',r.json());
+    expect(r.headers.location).toBe('/v1/messages/'+r.json().id);
+    const query=await app.inject({method:'GET',url:r.headers.location as string,headers});expect(query.statusCode).toBe(200);conforms('MessageStatus',query.json());
+  });
+  it('reports the actual token refill wait, while replay bypasses the quota',async()=>{
+    const f=fixture();const request={method:'POST' as const,url:'/v1/messages',headers:f.headers,payload:event};
+    expect((await f.app.inject(request)).statusCode).toBe(202);
+    const limited=await f.app.inject({...request,headers:{...f.headers,'idempotency-key':'second'}});
+    expect(limited.statusCode).toBe(429);expect(limited.headers['retry-after']).toBe('60');
+    expect((await f.app.inject(request)).statusCode).toBe(200);
+    f.advance(30500);
+    expect((await f.app.inject({...request,headers:{...f.headers,'idempotency-key':'second'}})).headers['retry-after']).toBe('30');
+  });
+  it('returns a tombstone message ID for 410 and preserves 409 for changed content',async()=>{
+    const f=fixture();const result=f.hub.submit('app','old',{...event,expires_in_seconds:1}); f.advance(2000);await f.hub.tick();
+    f.hub.store.prune(8*86400000,7*86400000);
+    const request={method:'POST' as const,url:'/v1/messages',headers:{...f.headers,'idempotency-key':'old'},payload:{...event,expires_in_seconds:1}};
+    const r=await f.app.inject(request);expect(r.statusCode).toBe(410);expect(r.json().error.message_id).toBe(result.id);conforms('Error',r.json());
+    expect((await f.app.inject({...request,payload:{...event,body:'changed',expires_in_seconds:1}})).statusCode).toBe(409);
+  });
+  it('maps payload limits and stopping state to documented errors',async()=>{
+    const f=fixture();const large=await f.app.inject({method:'POST',url:'/v1/messages',headers:f.headers,payload:{...event,body:'x'.repeat(66000)}});
+    expect(large.statusCode).toBe(413);expect(large.json().error.code).toBe('payload_too_large');conforms('Error',large.json());
+    f.hub.stop();const ready=await f.app.inject('/health/ready');expect(ready.statusCode).toBe(503);conforms('Health',ready.json());
+    const stopped=await f.app.inject({method:'POST',url:'/v1/messages',headers:f.headers,payload:event});expect(stopped.statusCode).toBe(503);conforms('Error',stopped.json());
+  });
+});
+it('keeps the standalone OpenAPI artifact reproducible from the runtime message and response schemas',()=>{
+  const artifact=JSON.parse(readFileSync(new URL('../docs/openapi.json',import.meta.url),'utf8'));
+  expect(artifact).toEqual(buildOpenApi());expect(artifact.openapi).toBe('3.1.0');
+  expect(Object.keys(artifact.paths)).toEqual(['/v1/messages','/v1/messages/{id}','/health/live','/health/ready']);
+  expect(artifact.components.schemas.MessageInput.required).toEqual(['type','title','body']);
+});

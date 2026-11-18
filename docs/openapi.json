@@ -1,0 +1,974 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ringlet HTTP API",
+    "version": "1.0.0",
+    "description": "Protocol v1. Durable notification intake and source-scoped status queries. Provider acceptance does not imply device delivery. Semantic message validation applies in addition to JSON Schema; see docs/message-format.md."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8787"
+    }
+  ],
+  "security": [
+    {
+      "SourceToken": []
+    }
+  ],
+  "paths": {
+    "/v1/messages": {
+      "post": {
+        "operationId": "submitMessage",
+        "summary": "Atomically accept and route a notification",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "Stable event identifier scoped to the authenticated source. Reuse unchanged on transport/429/503 retries. No spaces.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[!-~]+$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Same key and canonical content; original message replayed.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Submission"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "New message durably queued.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Submission"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON, idempotency key, message schema or semantic bounds.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid source token.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "const": "Bearer realm=\"ringlet\""
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Same source and idempotency key with different canonical content.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Message history pruned; idempotency tombstone prevents redelivery.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request exceeds configured byte limit.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Content-Type must be application/json, optionally with charset.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No route or a destination cannot prepare the message; nothing was enqueued.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Source quota exhausted. Existing identical replays do not consume quota.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds until at least one token refills; rounded up.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Intake stopped or storage/capacity unavailable. Retry unchanged with the same key.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/messages/{id}": {
+      "get": {
+        "operationId": "getMessage",
+        "summary": "Read status for a message owned by the authenticated source",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-destination status; no message content or credentials.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid source token.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "const": "Bearer realm=\"ringlet\""
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Absent or not owned by this source.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "liveness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "readiness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Database and scheduler ready.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready or stopping.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "SourceToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "High entropy source token. Use HTTPS outside loopback."
+      }
+    },
+    "schemas": {
+      "MessageInput": {
+        "title": "Ringlet v1 message submission",
+        "description": "Ringlet protocol v1 input. Semantic checks also enforce UTF-8 byte budgets, container depth, safe numeric bounds, URL credentials and whitespace/control validation.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "title",
+          "body"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "subtitle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "text",
+              "markdown"
+            ],
+            "default": "text"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warning",
+              "error",
+              "critical"
+            ],
+            "default": "info"
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 16,
+            "default": [],
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "format": "uri",
+            "pattern": "^https?://"
+          },
+          "occurred_at": {
+            "type": "string",
+            "maxLength": 64,
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](?:\\.[0-9]{1,3})?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "expires_in_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "default": 1800
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "correlation_id": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+          },
+          "metadata": {
+            "type": "object",
+            "maxProperties": 32,
+            "default": {},
+            "propertyNames": {
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9_.-]*$",
+              "not": {
+                "enum": [
+                  "__proto__",
+                  "prototype",
+                  "constructor"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "extensions": {
+            "type": "object",
+            "maxProperties": 8,
+            "default": {},
+            "propertyNames": {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_-]*(?:\\.[a-z][a-z0-9_-]*)+$"
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Message_extensionObject"
+            }
+          }
+        }
+      },
+      "Message_extensionObject": {
+        "type": "object",
+        "maxProperties": 64,
+        "propertyNames": {
+          "minLength": 1,
+          "maxLength": 128,
+          "not": {
+            "enum": [
+              "__proto__",
+              "prototype",
+              "constructor"
+            ]
+          }
+        },
+        "additionalProperties": {
+          "$ref": "#/components/schemas/Message_extensionValue"
+        }
+      },
+      "Message_extensionValue": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 4096
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "#/components/schemas/Message_extensionObject"
+          },
+          {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/Message_extensionValue"
+            }
+          }
+        ]
+      },
+      "MessageState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "sending",
+          "retrying",
+          "accepted",
+          "partial",
+          "failed",
+          "expired"
+        ]
+      },
+      "DeliveryState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "sending",
+          "retrying",
+          "accepted",
+          "failed",
+          "expired"
+        ]
+      },
+      "Submission": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "duplicate",
+          "status",
+          "destinations",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^msg_[a-f0-9-]+$"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "pending",
+              "sending",
+              "retrying",
+              "accepted",
+              "partial",
+              "failed",
+              "expired"
+            ]
+          },
+          "destinations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Delivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "destination",
+          "status",
+          "attempts",
+          "deadline_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^del_[a-f0-9-]+$"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeliveryState"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deadline_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_attempt_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              }
+            }
+          }
+        }
+      },
+      "MessageStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "created_at",
+          "expires_at",
+          "deliveries"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^msg_[a-f0-9-]+$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MessageState"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deliveries": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/Delivery"
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "request_id"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "invalid_request",
+                  "invalid_message",
+                  "unauthorized",
+                  "not_found",
+                  "idempotency_conflict",
+                  "message_pruned",
+                  "payload_too_large",
+                  "unsupported_media_type",
+                  "no_route",
+                  "unsupported_content",
+                  "rate_limited",
+                  "queue_unavailable"
+                ]
+              },
+              "message_id": {
+                "type": "string",
+                "pattern": "^msg_[a-f0-9-]+$",
+                "description": "Original ID, only returned for message_pruned."
+              }
+            }
+          },
+          "request_id": {
+            "type": "string",
+            "pattern": "^req_[a-f0-9-]+$"
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "alive",
+              "ready",
+              "unavailable"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

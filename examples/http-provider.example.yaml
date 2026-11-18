@@ -1,0 +1,67 @@
+# 声明式 HTTP provider 示例。合并进基础配置后，可仅通过 YAML 新增通道。
+# 虚构 endpoint，不会自动发出测试请求。
+providers:
+  example-http:
+    driver: http
+    options_schema:
+      type: object
+      additionalProperties: false
+      required: [target]
+      properties:
+        target: { type: string, minLength: 1 }
+    credentials_schema:
+      type: object
+      additionalProperties: false
+      required: [api_key]
+      properties:
+        api_key: { type: string, minLength: 1 }
+    export:
+      metadata_keys: []
+      extension_namespaces: []
+    request:
+      method: POST
+      url: https://push.example.com/api/notify
+      encoding: json
+      headers:
+        X-Api-Key: { secret: api_key }
+      body:
+        subject: { field: message.title }
+        text: { field: message.body }
+        target: { option: target }
+        urgent: { literal: false }
+        link: { field: message.url, omit_if_missing: true }
+    response:
+      accepted:
+        http_status: [200, 201, 202]
+        json_equals:
+          - path: [code]
+            value: 0
+      permanent_errors:
+        - path: [code]
+          value: 1001
+          code: invalid_credentials
+      retryable_errors:
+        - path: [code]
+          value: 1002
+          code: provider_rate_limited
+      provider_message_id_path: [data, id]
+
+destinations:
+  example-target:
+    provider: example-http
+    identity_version: "1"
+    # 该文件为 JSON 对象，实际凭据由使用者提供，不放在此示例。
+    credential_file: /run/secrets/example-http.json
+    options:
+      target: sample-inbox
+
+routes:
+  - id: example-http-agent
+    match:
+      source: agent_runner
+      type: agent.run.failed
+    send_to: [example-target]
+    presentation:
+      group: 示例通知
+
+# 使用此路由前，须在 sources.agent_runner.allowed_destinations 中显式增加 example-target。

@@ -1,0 +1,25 @@
+# Changelog
+
+## Unreleased
+
+### 协议与文档
+
+- 发布可重现生成的 OpenAPI 3.1、响应 JSON Schema；增加消息提交/状态/错误/健康响应的契约测试。
+- 增加配置、通道、接入与部署指南，明确至少一次尝试、期限、异步供应商确认与客户端重试。
+- 统一服务端请求 ID、X-Request-ID、Cache-Control: no-store、404 错误信封与 Bearer challenge；Bearer scheme 大小写不敏感。
+- 429 Retry-After 改为真实额度补充时间；410 附加 error.message_id。
+- 仅接受 application/json 提交（可带 charset），text/plain 返回 415。
+- 声明式通道必需的非秘密字段缺失时在入队前拒绝；重复响应条件、非法响应路径和非 2xx 接受条件在启动时拒绝。
+- 新目标指纹使用稳定键序；兼容旧版本持久化的 JSON 键序指纹。
+
+### 升级注意
+
+- **新 Webhook 任务不再默认转发 metadata。** metadata/extensions 均默认空对象；需要时设置 options.export.metadata_keys/extension_namespaces。标准字段仍转发。
+- 已入队任务继续使用原快照，不会自动应用新导出规则。升级前检查/排空队列；更改目标 options 将使旧身份任务失败，不能视为静默更新。
+- 数据库版本与消息 v1 默认值不变，无数据迁移；消费者应忽略新增可选响应字段。
+
+## 0.1.0
+
+- 初始 HTTP 接收、来源认证、路由、持久队列和跨重启独立重试。
+- 内置 Bark、Server酱、Webhook，以及 YAML 声明式 HTTP 执行器。
+- 基础 CLI、单实例锁、健康检查、systemd 示例与 35 项初始验证。

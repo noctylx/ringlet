@@ -1,0 +1,24 @@
+[Unit]
+Description=Ringlet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ringlet
+Group=ringlet
+WorkingDirectory=/opt/ringlet
+ExecStart=/usr/bin/node /opt/ringlet/dist/src/cli.js serve --config /etc/ringlet/config.yaml
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=ringlet
+ReadWritePaths=/var/lib/ringlet
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,94 @@
+# 配置参考
+
+配置为单个 YAML 文件，启动时校验并冻结，无热更新。`config check` 读取本机凭据文件并校验，不发送通知、不打开队列数据库。相对路径均相对于 YAML 所在目录，CLI 的 `--config` 相对于当前工作目录。
+
+```bash
+node dist/src/cli.js config check --config /etc/ringlet/config.yaml
+```
+
+从 [完整双路示例](../examples/config.example.yaml) 开始；只在本机体验可运行 `pnpm init:local`，它会创建被 Git 忽略的配置和随机来源令牌。示例中的 `/run/secrets` 路径需自行创建或修改。
+
+## 全局参数
+
+配置不存在时使用下列默认值；未知字段拒绝。
+
+| 路径 | 默认值 | 说明 |
+|---|---|---|
+| `server.host` | `127.0.0.1` | HTTP 监听地址；`0.0.0.0` 监听所有 IPv4 接口 |
+| `server.port` | `8787` | 1–65535 |
+| `server.body_limit_bytes` | `65536` | 1024–65536；限制原始请求字节数 |
+| `storage.path` | `./data/notify.sqlite` | SQLite 文件；数据目录应仅让服务用户访问 |
+| `storage.history_retention_days` | `7` | 从消息全部目标终结起保留历史的天数，最少 1 天 |
+| `storage.idempotency_retention_days` | `30` | 从首次接收起保留幂等记录，不能小于历史天数 |
+| `storage.max_pending_deliveries` | `10000` | pending/sending/retrying 总容量，按投递任务计数 |
+| `delivery.concurrency` | `4` | 全局并发，1–256 |
+| `delivery.per_destination_concurrency` | `1` | 同一目标并发，不能大于全局并发 |
+| `delivery.request_timeout_seconds` | `10` | 一次 HTTP 请求的总超时，含响应读取 |
+| `delivery.lease_seconds` | `30` | 大于请求超时；历史任务实际租约至少覆盖快照超时 + 5 秒 |
+| `delivery.max_attempts` | `10` | 每目标最多尝试次数，含首次与崩溃后未知尝试 |
+| `delivery.retry_delays_seconds` | `[5,15,30,60,120,300,600,900]` | 正整数非空数组，依次使用，耗尽后用末项；乘以 0.8–1.2 抖动 |
+
+消息有效期与通道显示历史不同。消息省略期限固定为 1800 秒，不受配置默认值影响。过期后不发起新请求；已发出的请求稍晚确认接受仍记成功。`Retry-After` 与抖动退避取较大值；若下次时间已达期限，直接记 expired。
+
+## sources：提交者身份
+
+```yaml
+sources:
+  agent_runner:
+    token_hash_file: ./secrets/agent-runner.sha256
+    allowed_destinations: [device, inbox]
+    max_expires_in_seconds: 86400
+    rate_limit_per_minute: 60
+```
+
+来源 ID 和目标 ID 为 1–64 个小写字母、数字、下划线或中划线，以字母开头。`token_hash_file` 是原始令牌的 UTF-8 字节的 SHA-256 十六进制小写值，可有末尾换行；原始令牌交给发送者，不能用哈希代替 Bearer 令牌。建议 32 随机字节以上。初始化脚本展示了生成方法。
+
+`allowed_destinations` 必填，所有引用需存在。`max_expires_in_seconds` 默认 86400，范围 1–86400；小于 1800 时发送者必须显式填写符合上限的期限。来源令牌哈希不能重复。
+
+`rate_limit_per_minute` 默认 60，既表示补充速度，也表示桶容量。启动时为满桶，随时间连续补充，重启重置。新且通过消息校验的提交会消耗额度，即使随后没有路由或队列满；已存在且内容相同的幂等重放不消耗额度。HTTP 429 的 Retry-After 向上取整为至少一秒。查询不受这个提交配额限制；公网入口可额外由代理限流。
+
+## destinations：接收目标
+
+```yaml
+destinations:
+  device:
+    provider: bark
+    identity_version: "1"
+    credential_file: ./secrets/bark-key
+    options:
+      archive: true
+      level: active
+```
+
+`provider` 是内置名称或 `providers` 下的声明式 ID。`identity_version` 是必填非空字符串，写数字版本时需加引号。`options` 默认空对象，各通道选项见 [通道参考](providers.md)。
+
+凭据文件仅在启动检查/实际发送时读取，不持久化到队列。内置 Bark/Server酱用纯文本密钥，声明式 HTTP 用 JSON 对象。内置 Webhook 不支持认证凭据；需要认证时使用声明式 HTTP，避免把 token 拼到 URL 中。
+
+更换设备、接收账号或地址时创建新目标 ID 或提升 identity_version；兼容的密钥轮换可保持版本。改变 options 也会改变目标指纹，旧任务将 failed/destination_changed；只改 routes 不会改变旧任务。修改声明式定义后，原有任务仍使用自己的协议快照。
+
+## routes：规则与授权
+
+```yaml
+routes:
+  - id: agent-errors
+    match:
+      source: agent_runner
+      type: agent.run.failed
+      severity: error
+      tags_all: [sandbox]
+      metadata:
+        environment: sandbox
+    send_to: [device, inbox]
+    presentation:
+      group: Agent 执行异常
+```
+
+每条规则必须有唯一 id、match 对象和非空 send_to。所有已写匹配项为 AND，未写的项不限制；当前没有 OR、通配符或 severity 范围匹配。tags_all 要求所有标签存在；metadata 按字面键名与严格标量类型比较，null 不等于缺失。
+
+规则按配置顺序扫描，命中目标取并集；同一目标仅创建一个投递，首个命中规则的 presentation 生效。presentation 目前仅 group，供 Bark 使用。单消息最多 32 个目标；超限返回 422，全部不入队。
+
+启动时检查静态授权：省略 source 的规则必须对所有来源都合法。来源只能提交业务字段，不能在消息中指定 destinations 或覆盖路由。无匹配目标返回 422/no_route。
+
+## providers：额外 HTTP 协议
+
+`providers` 可省略。该节声明协议，destinations 绑定具体目标与凭据。见 [HTTP 配置示例](../examples/http-provider.example.yaml) 和 [通道参考](providers.md)。没有动态 npm 包、脚本表达式或模板执行。

@@ -1,0 +1,34 @@
+# 数据模型与事务
+
+当前运行迁移位于 src/migration.ts，design/database.sql 为结构对照。仅支持空库初始化或 user_version=1；无通用升级工具。SQLite 使用 WAL、外键、FULL 同步、250ms busy timeout，时间保存为 UTC 毫秒。
+
+## 表
+
+| 表 | 当前用途 |
+|---|---|
+| messages | 规范化消息、来源、内容哈希、规则修订、期限和终态时间 |
+| idempotency | 来源 + 键哈希唯一，保存原 ID、内容哈希与保留期；故意无消息外键 |
+| deliveries | 每消息/目标唯一，保存内容/传输/重试快照、状态、期限、租约与结果 |
+| attempts | 每投递尝试序号，started/accepted/retryable/permanent_failure/unknown |
+| schema_migrations | 当前初始化版本记录 |
+| receipt_tasks / admin_actions | 为后续回执与管理功能预留，当前不使用 |
+
+清理消息级联删除投递与尝试，幂等墓碑可继续阻止重发。消息终态时间由全部目标终结后确定，历史保留从该时刻计算。
+
+## 原子操作
+
+接收用 BEGIN IMMEDIATE 复查幂等和队列容量，然后写消息、全部目标和幂等记录。任一步失败回滚；不能部分接受。事务中不联网、不读取凭据、不 await。
+
+领取仅限 pending/retrying、next_attempt_at 已到且 deadline 未到的任务；按 next_attempt_at/created_at/id 排序。调度器提供有槽位的目标。领取时增加尝试次数、设租约并插入 started attempt，提交后执行网络。
+
+完成匹配 ID + sending + lease_token，旧租约写回无效。accepted 保存时间；永久错误/预算耗尽为 failed；可重试且下次时间早于期限为 retrying，否则 expired。完成 attempt 与任务状态在同一事务内。
+
+租约到期且非 active 的任务，其 started attempt 标 unknown，再按预算/期限处理。unknown 仍占预算，无法证明远端未接收。重启等待 lease_until，不直接重发所有 sending。
+
+## 清理与恢复
+
+prune 删除超过 history_retention_days 的终态消息，并独立删除到 retain_until 的幂等记录；当前未分批限制删除数量，大积压下需测量事件循环影响。默认 7 天历史与 30 天幂等窗口；窗口结束后同键可能成为新事件。
+
+结果落库失败令调度停止新领取并收尾其他任务；失败的任务仍可能留在 sending，重启通过租约恢复，有重复风险。没有人工重试、回执调度或跨版本迁移。
+
+备份须使用 SQLite 一致快照或停机复制数据库文件组，不能在线只复制主文件而忽略 WAL。回滚可能重放已发事件，须同时考虑代码/配置/数据库时间点。详见 [部署](../deployment.md)。

@@ -1,0 +1,58 @@
+# Fictional Agent execution demo. Create the referenced files before running config check.
+# Paths resolve relative to this file; keep deployment credentials outside the repository.
+server:
+  host: 127.0.0.1
+  port: 8787
+  body_limit_bytes: 65536
+storage:
+  path: /var/lib/ringlet/notify.sqlite
+  history_retention_days: 7
+  idempotency_retention_days: 30
+  max_pending_deliveries: 10000
+delivery:
+  concurrency: 4
+  per_destination_concurrency: 1
+  request_timeout_seconds: 10
+  lease_seconds: 30
+  max_attempts: 10
+  retry_delays_seconds: [5, 15, 30, 60, 120, 300, 600, 900]
+sources:
+  agent_runner:
+    token_hash_file: /run/secrets/agent-runner.sha256
+    allowed_destinations: [device, inbox]
+    max_expires_in_seconds: 86400
+    rate_limit_per_minute: 60
+destinations:
+  device:
+    provider: bark
+    identity_version: "1"
+    credential_file: /run/secrets/bark-key
+    options:
+      archive: true
+      level: active
+      # No ttl: display retention and queue expiry are independent.
+  inbox:
+    provider: serverchan
+    identity_version: "1"
+    credential_file: /run/secrets/serverchan-key
+    options:
+      channel: "9"
+routes:
+  - id: agent-completed
+    match:
+      source: agent_runner
+      type: agent.run.completed
+    send_to: [device]
+    presentation:
+      group: Agent 执行结果
+  - id: agent-failed
+    match:
+      source: agent_runner
+      type: agent.run.failed
+      severity: error
+      tags_all: [sandbox]
+      metadata:
+        environment: sandbox
+    send_to: [device, inbox]
+    presentation:
+      group: Agent 执行异常
