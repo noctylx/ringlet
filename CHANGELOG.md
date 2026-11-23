@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### 打包与发布
+
+- 增加 `@noctylx/ringlet` npm 包，提供 `ringlet` 命令，并在 CI 中安装实际压缩包验证 CLI。
+- 增加 npm 首发指南和后续版本的 GitHub Actions Trusted Publishing 工作流。
+
+### CLI
+
+- 新增 `ringlet init`，在新目录生成 Webhook 配置、来源令牌和哈希，保护已有配置和凭据。
+
 ### 协议与文档
 
 - 发布可重现生成的 OpenAPI 3.1、响应 JSON Schema；增加消息提交/状态/错误/健康响应的契约测试。

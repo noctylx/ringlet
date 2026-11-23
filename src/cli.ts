@@ -6,22 +6,30 @@ import Database from 'better-sqlite3';
 import { loadConfig } from './config.js';
 import { createHub } from './hub.js';
 import { createApp } from './app.js';
+import { initConfig } from './init.js';
 import { HubError } from './types.js';
 function print(value: unknown) { process.stdout.write(JSON.stringify(value) + '\n'); }
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-    config: { type: 'string', default: './config.local.yaml' }, url: { type: 'string', default: 'http://127.0.0.1:8787' },
+    config: { type: 'string', default: './config.local.yaml' }, url: { type: 'string' },
     file: { type: 'string' }, 'token-file': { type: 'string' }, key: { type: 'string' }, help: { type: 'boolean' },
+    'webhook-url': { type: 'string' }, port: { type: 'string' },
   } });
   const [command = 'serve', argument] = positionals;
   if (values.help) {
-    process.stdout.write('ringlet serve --config config.yaml\nringlet config check --config config.yaml\nringlet send --file message.json --token-file token --key event-id [--url http://127.0.0.1:8787]\nringlet inspect MESSAGE_ID --config config.yaml\nringlet stats --config config.yaml\n'); return;
+    process.stdout.write('ringlet init [--config config.local.yaml] [--webhook-url http://127.0.0.1:8788/notify] [--port 8787]\nringlet serve --config config.yaml\nringlet config check --config config.yaml\nringlet send --file message.json --token-file token --key event-id [--url http://127.0.0.1:8787]\nringlet inspect MESSAGE_ID --config config.yaml\nringlet stats --config config.yaml\n'); return;
   }
+  if (command === 'init') {
+    if (positionals.length > 1 || values.url !== undefined || values.file !== undefined || values['token-file'] !== undefined || values.key !== undefined) throw new HubError('invalid_init_arguments');
+    print(initConfig(values.config!, values['webhook-url'] ?? 'http://127.0.0.1:8788/notify', Number(values.port ?? '8787')));
+    return;
+  }
+  if (values.port !== undefined || values['webhook-url'] !== undefined) throw new HubError('init_options_require_init');
   if (command === 'send') {
     if (!values.file || !values['token-file']) throw new HubError('file_and_token_file_required');
     const token = readFileSync(values['token-file'], 'utf8').trim();
     const key = values.key ?? randomUUID();
-    const url = new URL('/v1/messages', values.url);
+    const url = new URL('/v1/messages', values.url ?? 'http://127.0.0.1:8787');
     if (!['http:','https:'].includes(url.protocol)) throw new HubError('invalid_url');
     const response = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': key }, body: readFileSync(values.file, 'utf8') });
     print(await response.json());

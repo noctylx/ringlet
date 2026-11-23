@@ -23,5 +23,4 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm docs:check
       - run: pnpm test
-      - run: pnpm build
-      - run: node dist/src/cli.js --help
+      - run: pnpm package:check

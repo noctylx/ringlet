@@ -17,7 +17,7 @@
 - Bark、Server酱、Webhook；通过 YAML 定义额外 HTTP 通道，支持 JSON/form、字段/选项/密钥/字面量映射和业务码分类。
 - 无密钥任务快照、显式 metadata/extensions 导出、目标身份指纹；旧任务不根据新规则重建。
 - SQLite 辅助锁文件上的 OS 独占锁：跨进程拒绝同库第二个调度器，崩溃后释放，无需删除 PID 文件。
-- `serve`、`config check`、`send`、`inspect`、`stats`；存活/就绪检查，SIGTERM 停止领取并等待在途任务。
+- `init`、`serve`、`config check`、`send`、`inspect`、`stats`。`init` 生成 Webhook 配置、来源令牌和哈希。服务提供存活/就绪检查，SIGTERM 停止领取并等待在途任务。
 - 存储落结果失败时停止新领取、等其他在途结果收尾，再退出；未保存结果通过租约恢复。
 
 ## 当前边界

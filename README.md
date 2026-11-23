@@ -6,6 +6,31 @@ Ringlet 接收本机或远程应用的通知，按规则分发到 Bark、Server�
 
 一个 Node.js 常驻服务，一个本地 SQLite 数据目录。默认监听 `127.0.0.1:8787`，可配置对外监听或通过反向代理提供 HTTPS。无需 Redis、独立 SDK 或动态插件平台。
 
+## npm 安装
+
+npm 首发后，可使用 Node.js 22.12+ 安装。SQLite 原生依赖在没有预编译包时需要 C/C++ 构建工具。
+
+```bash
+npm install -g @noctylx/ringlet
+ringlet init --webhook-url https://webhook.example.com/notify
+ringlet config check
+ringlet serve
+```
+
+如果 npm 跳过了 `better-sqlite3` 的安装脚本，使用 `npm install -g --allow-scripts=better-sqlite3 @noctylx/ringlet` 安装。
+
+在新目录中运行 `ringlet init`，把示例 URL 换成接收通知的 Webhook。它会生成 `config.local.yaml`、`secrets/source-token` 和令牌哈希。已有同名配置或 `secrets/` 时会拒绝初始化。省略 `--webhook-url` 时，默认使用本机模拟接收端 `http://127.0.0.1:8788/notify`。
+
+服务启动后，在同一目录的另一个终端发送一条示例事件：
+
+```bash
+printf '%s\n' '{"type":"agent.run.completed","title":"Agent 执行完成","body":"Ringlet 测试通知"}' > message.json
+ringlet send --file message.json --token-file secrets/source-token --key agent-run:sample-001:completed
+ringlet inspect msg_REPLACE_WITH_RESPONSE_ID
+```
+
+`ringlet init --config PATH` 将配置和 `secrets/` 写入指定配置所在的目录，该目录须已存在。可用 `--port` 更改服务端口，发送时用 `--url` 指向对应地址。更多配置见 [通知通道示例](examples/config.example.yaml) 和 [部署指南](docs/deployment.md)。
+
 ## 快速开始
 
 需要 Node.js 22.12+ 和 pnpm 10，生产使用受支持的 LTS。SQLite 原生依赖在没有预编译包时需要 C/C++ 构建工具。
@@ -97,4 +122,4 @@ flowchart LR
 
 执行 `pnpm docs:generate` 更新 OpenAPI，`pnpm docs:check` 检查生成结果、引用和文档链接。测试只连接本机模拟端点，不需要供应商账号。
 
-本项目采用 [MIT 许可证](LICENSE)，允许商业使用、修改和再分发，须保留版权及许可声明；软件按原样提供，不附带担保。包名及商标占用尚未核查。
+本项目采用 [MIT 许可证](LICENSE)，允许商业使用、修改和再分发，须保留版权及许可声明；软件按原样提供，不附带担保。

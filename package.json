@@ -1,9 +1,23 @@
 {
-  "name": "ringlet",
+  "name": "@noctylx/ringlet",
   "version": "0.1.0",
   "license": "MIT",
-  "private": true,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/noctylx/ringlet.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "files": [
+    "dist/src/*.js",
+    "dist/schemas/message-v1.schema.json"
+  ],
+  "imports": {
+    "#package.json": "./package.json"
+  },
   "engines": {
     "node": ">=22.12"
   },
@@ -12,9 +26,11 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "package:check": "node scripts/check-package.mjs",
     "start": "node dist/src/cli.js",
     "dev": "tsx src/cli.ts",
-    "init:local": "node scripts/init-local.mjs",
+    "init:local": "tsx src/cli.ts init",
     "mock": "node scripts/mock-receiver.mjs",
     "docs:generate": "node scripts/openapi.mjs",
     "docs:check": "node scripts/check-docs.mjs"

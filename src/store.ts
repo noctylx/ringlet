@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import packageInfo from '#package.json' with { type: 'json' };
 import { migration } from './migration.js';
 import { HubError, type Config, type Message, type Prepared, type SendResult, type Task } from './types.js';
 import { sha256, stable } from './message.js';
@@ -39,7 +40,7 @@ export function createStore(config: Config, random: () => number = Math.random) 
       db.prepare('INSERT INTO messages (id,source_id,canonical_json,content_hash,route_revision,created_at,expires_at) VALUES (?,?,?,?,?,?,?)').run(id, source, stable(message), hash, sha256(stable(config.routes)), now, deadline);
       db.prepare('INSERT INTO idempotency VALUES (?,?,?,?,?,?)').run(source, sha256(key), id, hash, now, now + config.storage.idempotency_retention_days * 86400000);
       const statement = db.prepare(`INSERT INTO deliveries (id,message_id,destination_id,provider,prepared_build_version,destination_fingerprint,payload_version,prepared_json,transport_json,retry_policy_json,max_attempts,created_at,deadline_at,next_attempt_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-      for (const t of tasks) statement.run(t.id, id, t.destination_id, t.provider, '0.1.0', t.destination_fingerprint, 1, JSON.stringify(t.prepared), JSON.stringify(t.transport), JSON.stringify(t.retry_policy), t.retry_policy.max_attempts, now, deadline, now);
+      for (const t of tasks) statement.run(t.id, id, t.destination_id, t.provider, packageInfo.version, t.destination_fingerprint, 1, JSON.stringify(t.prepared), JSON.stringify(t.transport), JSON.stringify(t.retry_policy), t.retry_policy.max_attempts, now, deadline, now);
       return { id, duplicate: false };
     }).immediate();
   }
@@ -60,7 +61,7 @@ export function createStore(config: Config, random: () => number = Math.random) 
       if (!row) return undefined;
       const lease = randomUUID(); const transport = JSON.parse(row.transport_json);
       db.prepare("UPDATE deliveries SET status='sending',attempt_count=attempt_count+1,round_attempt_count=round_attempt_count+1,lease_token=?,lease_until=? WHERE id=?").run(lease, now + Math.max(leaseMs, transport.timeout_ms + 5000), row.id);
-      db.prepare("INSERT INTO attempts (delivery_id,attempt_no,build_version,round,lease_token,started_at,outcome) VALUES (?,?,'0.1.0',?,?,?,'started')").run(row.id, row.attempt_count + 1, row.round, lease, now);
+      db.prepare("INSERT INTO attempts (delivery_id,attempt_no,build_version,round,lease_token,started_at,outcome) VALUES (?,?,?,?,?,?,'started')").run(row.id, row.attempt_count + 1, packageInfo.version, row.round, lease, now);
       return { id: row.id, destination_id: row.destination_id, provider: row.provider, destination_fingerprint: row.destination_fingerprint, prepared: JSON.parse(row.prepared_json), transport, retry_policy: JSON.parse(row.retry_policy_json), lease_token: lease, attempt_count: row.attempt_count + 1 };
     }).immediate();
   }
