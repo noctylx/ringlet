@@ -11,6 +11,7 @@
 ### CLI
 
 - 新增 `ringlet init`，在新目录生成 Webhook 配置、来源令牌和哈希，保护已有配置和凭据。
+- `ringlet send` 可用 `--type`、`--title`、`--body` 直接发送消息，并支持可选的 `--severity` 和可重复的 `--tag`。直接传参与 `--file` 互斥。
 
 ### 协议与文档
 

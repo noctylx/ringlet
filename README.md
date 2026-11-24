@@ -51,16 +51,15 @@ ringlet serve
 node -e 'require("node:http").createServer((req, res) => { req.on("end", () => res.writeHead(204).end()); req.resume() }).listen(8788, "127.0.0.1")'
 ```
 
-在第三个终端进入初始化时的目录，创建并发送 Agent 完成事件。
+在第三个终端进入初始化时的目录，一行命令发送 Agent 完成事件。
 
 ```bash
-printf '%s\n' '{"type":"agent.run.completed","title":"Agent 执行完成","body":"Ringlet 测试通知"}' > message.json
-ringlet send --file message.json --token-file secrets/source-token --key agent-run:sample-001:completed
+ringlet send --type agent.run.completed --title "Agent 执行完成" --body "Ringlet 测试通知" --token-file secrets/source-token --key agent-run:sample-001:completed
 ```
 
 用 `ringlet inspect MESSAGE_ID` 查看各路结果，`MESSAGE_ID` 替换为发送响应里的 `id`。用同一个 `--key` 和同样的消息再发一次，会返回同一 ID 和 `duplicate=true`，不会重复推送。
 
-任何语言都可以直接调用 HTTP 接口，见 [接入指南](docs/integration.md) 和 [fetch 示例](examples/send.mjs)。
+直接传参可加 `--severity` 和多个 `--tag`（每个标签传一次）。也可改用 `--file message.json` 提交 JSON，两种方式互斥。任何语言都可以直接调用 HTTP 接口，见 [接入指南](docs/integration.md) 和 [fetch 示例](examples/send.mjs)。
 
 ## 规则分发
 
@@ -108,7 +107,7 @@ pnpm start serve --config config.local.yaml
 ```
 
 ```bash
-pnpm start send --file examples/message.minimal.json --token-file secrets/source-token --key agent-run:sample-002:completed
+pnpm start send --type agent.run.completed --title "Agent 执行完成" --body "Ringlet 测试通知" --severity info --tag agent --tag local --token-file secrets/source-token --key agent-run:sample-002:completed
 pnpm start inspect msg_REPLACE_WITH_RESPONSE_ID --config config.local.yaml
 pnpm start stats --config config.local.yaml
 ```

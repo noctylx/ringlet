@@ -48,16 +48,15 @@ Start the mock receiver in another terminal.
 node -e 'require("node:http").createServer((req, res) => { req.on("end", () => res.writeHead(204).end()); req.resume() }).listen(8788, "127.0.0.1")'
 ```
 
-In a third terminal, go to the directory where you ran `ringlet init`, then create and submit an agent completion event.
+In a third terminal, go to the directory where you ran `ringlet init` and submit an agent completion event.
 
 ```bash
-printf '%s\n' '{"type":"agent.run.completed","title":"Agent finished","body":"Ringlet test notification"}' > message.json
-ringlet send --file message.json --token-file secrets/source-token --key agent-run:sample-001:completed
+ringlet send --type agent.run.completed --title "Agent finished" --body "Ringlet test notification" --token-file secrets/source-token --key agent-run:sample-001:completed
 ```
 
 Run `ringlet inspect MESSAGE_ID` to see the result for each destination. Replace `MESSAGE_ID` with the `id` in the send response. Resending the same message with the same `--key` returns the same ID and `duplicate=true` without queuing another delivery.
 
-You can also call the HTTP API from any language. See the [integration guide](docs/integration.md) and [fetch example](examples/send.mjs).
+When passing fields directly, you can add `--severity` and repeat `--tag` once per tag. To submit JSON, use `--file message.json` by itself in place of the message fields. You can also call the HTTP API from any language. See the [integration guide](docs/integration.md) and [fetch example](examples/send.mjs).
 
 ## Routing rules
 
@@ -105,7 +104,7 @@ pnpm start serve --config config.local.yaml
 ```
 
 ```bash
-pnpm start send --file examples/message.minimal.json --token-file secrets/source-token --key agent-run:sample-002:completed
+pnpm start send --type agent.run.completed --title "Agent finished" --body "Ringlet test notification" --severity info --tag agent --tag local --token-file secrets/source-token --key agent-run:sample-002:completed
 pnpm start inspect msg_REPLACE_WITH_RESPONSE_ID --config config.local.yaml
 pnpm start stats --config config.local.yaml
 ```
