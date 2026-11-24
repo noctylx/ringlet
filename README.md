@@ -1,5 +1,7 @@
 # Ringlet
 
+<img src="assets/ringlet-icon-v2.png" alt="Ringlet 图标，一条输入分发到两个目标" width="104" height="104">
+
 **A lightweight, self-hosted notification router.**
 
 Ringlet 接收本机或远程应用的通知，按规则分发到 Bark、Server酱、Webhook 或配置化 HTTP 通道，保存每一路的投递结果。
