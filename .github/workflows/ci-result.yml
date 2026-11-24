@@ -1,0 +1,45 @@
+name: Read isolated CI result
+on:
+  push:
+    branches: [automation/ringlet-ci-result-4e9fd08]
+permissions: {}
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      TARGET_SHA: 4e9fd0870a4cea502b62e9387f9fdb4c21333055
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml" \
+            --jq '{path,html_url,badge_url,state}' > "$RUNNER_TEMP/workflow.json"
+          for attempt in $(seq 1 55); do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+              --commit "$TARGET_SHA" --event push --limit 1 \
+              --json databaseId,status --jq '.[] | select(.status=="completed") | .databaseId')
+            if [[ -n "$run" ]]; then
+              gh run view "$run" --repo "$GITHUB_REPOSITORY" \
+                --json url,headSha,status,conclusion,jobs \
+                --jq '{url,headSha,status,conclusion,jobs:[.jobs[] | {name,status,conclusion,url}]}' \
+                > "$RUNNER_TEMP/run.json"
+              break
+            fi
+            sleep 6
+          done
+          if [[ ! -s "$RUNNER_TEMP/run.json" ]]; then
+            jq -n --arg sha "$TARGET_SHA" '{headSha:$sha,status:"timed_out_waiting_for_run"}' > "$RUNNER_TEMP/run.json"
+          fi
+          jq -s '{workflow:.[0],run:.[1]}' "$RUNNER_TEMP/workflow.json" "$RUNNER_TEMP/run.json" > "$RUNNER_TEMP/result.json"
+      - name: Record the result on this temporary branch
+        run: |
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --allow-empty -m 'Record isolated CI result' -F "$RUNNER_TEMP/result.json"
+          git push origin "HEAD:$GITHUB_REF"
