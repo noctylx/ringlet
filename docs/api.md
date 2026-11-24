@@ -143,7 +143,7 @@ Content-Type: application/json
 
 - `GET /health/live`：精简存活结果。
 - `GET /health/ready`：数据库与调度器就绪；200 或 503。公开响应只含安全的简要状态。
-- `node dist/src/cli.js send --file ... --token-file ... --key ...`：单次 HTTP 客户端；未指定键时生成随机键。失败后再次调用必须复用原键。
+- `ringlet send` 是单次 HTTP 客户端。可用 `--type`、`--title`、`--body` 直接传参，也可单独用 `--file` 提交 JSON。两种方式都需要 `--token-file`。省略 `--key` 时生成随机键；重试时应显式复用原键和原消息。
 - 发送端客户端 SDK 可在 API 稳定后补充；它与投递适配器无关，第一版 curl 和原生 fetch 示例即可。
 
 普通发送者不传 `destinations`。希望按业务切换目标时，通过 type/tags 和预设路由表达，授权边界留在服务端。

@@ -57,6 +57,38 @@ it('rejects invalid init options and preserves existing config or secrets', asyn
   }
 }, 10000);
 
+it('validates direct send arguments and rejects mixing them with a file', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ringlet-send-'));
+  const type = ['--type', 'agent.run.completed'];
+  const title = ['--title', 'CLI example'];
+  const body = ['--body', 'Example body'];
+  const message = [...type, ...title, ...body];
+  const token = ['--token-file', 'missing-token'];
+  const cases = [
+    { args: [...title, ...body, ...token], error: 'type_title_body_required' },
+    { args: [...type, ...body, ...token], error: 'type_title_body_required' },
+    { args: [...type, ...title, ...token], error: 'type_title_body_required' },
+    { args: message, error: 'token_file_required' },
+    { args: ['--type', 'Agent!', ...title, ...body, ...token], error: 'invalid_message' },
+    { args: [...type, '--title', ' ', ...body, ...token], error: 'invalid_message' },
+    { args: [...type, ...title, '--body', '', ...token], error: 'invalid_message' },
+    { args: [...message, '--severity', 'debug', ...token], error: 'invalid_message' },
+    { args: [...message, '--tag', '', ...token], error: 'invalid_message' },
+    ...[type, title, body, ['--severity', 'info'], ['--tag', 'agent']].map(option => ({
+      args: ['--file', 'missing-message.json', ...option, ...token],
+      error: 'send_file_conflicts_with_message_options',
+    })),
+  ];
+  try {
+    for (const { args, error } of cases) {
+      const result = await run(['send', '--url', 'http://127.0.0.1:0', ...args], directory);
+      expect.soft(result, args.join(' ')).toEqual({ code: 1, output: `${JSON.stringify({ error: { code: error } })}\n` });
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 20000);
+
 it('initializes from an empty directory, delivers over HTTP, and recovers its process lock after crash', async () => {
   const dir = mkdtempSync(join(tmpdir(),'notify-cli-')); const children: ChildProcess[] = [];
   const requests: any[] = [];
@@ -79,23 +111,41 @@ it('initializes from an empty directory, delivers over HTTP, and recovers its pr
       for (const path of [config, token_file, token_hash_file]) expect(statSync(path).mode & 0o777).toBe(0o600);
       expect(statSync(join(dir, 'secrets')).mode & 0o777).toBe(0o700);
     }
-    writeFileSync(join(dir, 'message.json'), JSON.stringify({ type:'agent.run.completed', title:'CLI example', body:'Example body' }));
+    const message = { type: 'agent.run.completed', title: 'CLI example', body: 'Example body', severity: 'warning', tags: ['agent', 'local'] };
+    writeFileSync(join(dir, 'message.json'), JSON.stringify(message));
 
     expect((await run(['config', 'check'], dir)).code).toBe(0);
     const child = command(['serve'], dir); children.push(child); await ready(child);
     const blocked = await run(['serve'], dir); expect(blocked.code).not.toBe(0); expect(blocked.output).toContain('instance_locked');
-    const sendArgs = ['send', '--url', `http://127.0.0.1:${port}`, '--token-file', 'secrets/source-token', '--file', 'message.json', '--key', 'cli-test'];
-    const sent = await run(sendArgs, dir);
-    expect(sent.code).toBe(0); const { id } = JSON.parse(sent.output);
+    const sendArgs = ['send', '--url', `http://127.0.0.1:${port}`, '--token-file', 'secrets/source-token', '--key', 'cli-test'];
+    const directArgs = [...sendArgs, '--type', message.type, '--title', message.title,
+      '--severity', message.severity, '--tag', 'local', '--tag', 'agent'];
+    const originalArgs = [...directArgs, '--body', message.body];
+    const sent = await run(originalArgs, dir);
+    expect(sent.code, sent.output).toBe(0);
+    const { id, duplicate } = JSON.parse(sent.output);
+    expect(duplicate).toBe(false);
     let state: any;
     for (let i=0;i<30;i++) { state = await (await fetch(`http://127.0.0.1:${port}/v1/messages/${id}`,{ headers: { authorization:`Bearer ${token}` } })).json(); if (state.status === 'accepted') break; await new Promise(r => setTimeout(r,100)); }
-    expect(state.status).toBe('accepted'); expect(requests).toHaveLength(1); expect(requests[0].message_id).toBe(id);
+    expect(state.status).toBe('accepted');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ message_id: id, message });
     const inspection = await run(['inspect', id], dir); expect(inspection.code).toBe(0); expect(inspection.output).not.toContain('Example body');
     expect(JSON.parse(inspection.output).deliveries[0].status).toBe('accepted');
     const crashed = once(child,'exit'); child.kill('SIGKILL'); await crashed;
     const replacement = command(['serve'], dir); children.push(replacement); await ready(replacement);
-    const replay = await run(sendArgs, dir);
-    expect(JSON.parse(replay.output)).toMatchObject({ id, duplicate:true }); expect(requests).toHaveLength(1);
+    for (const args of [originalArgs, [...sendArgs, '--file', 'message.json']]) {
+      const replay = await run(args, dir);
+      expect(replay.code, replay.output).toBe(0);
+      expect(JSON.parse(replay.output)).toMatchObject({ id, duplicate: true });
+    }
+    const conflict = await run([...directArgs, '--body', 'Changed body'], dir);
+    expect(conflict.code).toBe(1);
+    expect(JSON.parse(conflict.output).error.code).toBe('idempotency_conflict');
+    const stats = await run(['stats'], dir);
+    expect(stats.code, stats.output).toBe(0);
+    expect(JSON.parse(stats.output)).toEqual({ messages: { count: 1 }, deliveries: [{ status: 'accepted', count: 1 }] });
+    expect(requests).toHaveLength(1);
     const stopped = once(replacement,'exit'); replacement.kill('SIGTERM'); expect((await stopped)[0]).toBe(0);
   } finally {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) { const ended=once(child,'exit'); child.kill('SIGKILL'); await ended; }

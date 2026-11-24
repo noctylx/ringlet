@@ -13,7 +13,7 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 - 单 package TypeScript、Fastify HTTP、SQLite 持久队列。
 - 来源隔离、消息契约、规则、幂等与原子容量。
 - 内置通道、声明式 HTTP、独立重试、租约与重启恢复。
-- 本机 CLI（含 `init`）、systemd 示例、OpenAPI 与协议/故障测试。
+- 本机 CLI（含 `init` 和 `send` 直接传参）、systemd 示例、OpenAPI 与协议/故障测试。
 - 独立虚构的 Agent 示例，以及接入、配置、部署文档。
 
 ## v0.1：首次发布
@@ -28,7 +28,6 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 
 - Docker 镜像与 docker-compose 示例，多架构构建（amd64/arm64）。
 - Agent 与自动化集成示例：Claude Code hooks、Codex、GitHub Actions、cron + curl。
-- `ringlet send` 支持直接传入 type/title/body 等参数，无需先写 JSON 文件。
 - 通道预设库：基于现有声明式 HTTP 通道，提供飞书、钉钉、企业微信、Telegram、Discord、ntfy 等预设配置；预设只是 YAML，不引入新的适配器代码。
 - 通道格式降级与 warnings，清楚标注截断和不支持字段。
 
