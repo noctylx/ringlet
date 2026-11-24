@@ -10,3 +10,6 @@ await notifyHook('codex', input => {
     body: 'The local Codex agent reached a Stop hook.',
   };
 });
+
+// An empty result lets Codex conclude the turn.
+console.log('{}');

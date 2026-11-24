@@ -1,6 +1,17 @@
 # 声明式 HTTP 通道预设
 
-从对应 YAML 复制 `providers` 条目到 Ringlet 配置，添加 `destinations`、来源授权和路由。各项请求都用本机 HTTP mock 验证。测试默认使用临时端口，运行 `pnpm test tests/deployment-examples.test.ts` 即可看到每个预设的请求和响应断言。配置合并方式见 [通道参考](../../docs/providers.md#声明式-http)。
+从对应 YAML 复制 `providers` 条目到 Ringlet 配置，添加 `destinations`、来源授权和路由。以下目标示例使用 ntfy 预设。将 `local-ntfy` 同时添加到来源的 `allowed_destinations` 和相应规则的 `send_to`。配置合并方式见 [通道参考](../../docs/providers.md#声明式-http)。
+
+```yaml
+destinations:
+  local-ntfy:
+    provider: ntfy
+    identity_version: "1"
+    options:
+      topic: sample-events
+```
+
+运行 `pnpm test tests/deployment-examples.test.ts` 可在本机临时端口验证各预设的请求体与响应处理。
 
 | 预设 | 请求字段和限制 | 接受条件 |
 |---|---|---|

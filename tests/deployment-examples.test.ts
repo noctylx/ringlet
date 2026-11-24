@@ -55,11 +55,17 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const notifyWorkflow = parse(read('examples/integrations/github-actions/workflow.example.yml'));
+const workflowNotify = notifyWorkflow.jobs.notify.steps.find(({ run }: { run?: string }) => run?.includes('/notify.sh')).run;
+const claudeHooks = JSON.parse(read('examples/integrations/claude-code/settings.example.json')).hooks;
+const codexHooks = JSON.parse(read('examples/integrations/codex/hooks.example.json')).hooks;
+const projectDir = fileURLToPath(root);
+
 function run(command: string, args: string[], input = '') {
   return new Promise<string>((resolve, reject) => {
     const child = execFile(command, args, {
-      cwd: fileURLToPath(root), timeout: 6000,
-      env: { ...process.env, RINGLET_URL: baseUrl, RINGLET_TOKEN_FILE: tokenFile, RINGLET_RUN_ID: 'sample-run', GITHUB_RUN_ID: '123' },
+      cwd: projectDir, timeout: 6000,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir, RINGLET_URL: baseUrl, RINGLET_TOKEN_FILE: tokenFile, RINGLET_RUN_ID: 'sample-run', GITHUB_RUN_ID: '123' },
     }, (error, stdout) => error ? reject(error) : resolve(stdout));
     child.stdin!.end(input);
   });
@@ -96,16 +102,19 @@ describe.sequential('copyable provider and agent examples', () => {
   });
 
   const agentCases = [
-    ['Claude Stop', 'node', ['examples/integrations/claude-code/hook.mjs'], { hook_event_name: 'Stop', session_id: 'sample-session', last_assistant_message: 'private output' }],
-    ['Claude Notification', 'node', ['examples/integrations/claude-code/hook.mjs'], { hook_event_name: 'Notification', session_id: 'sample-session', notification_type: 'permission_prompt', message: 'private output' }],
-    ['Codex Stop', 'node', ['examples/integrations/codex/hook.mjs'], { hook_event_name: 'Stop', session_id: 'sample-session', turn_id: 'sample-turn', last_assistant_message: 'private output' }],
-    ['GitHub Actions', 'sh', ['examples/integrations/github-actions/notify.sh'], null],
-    ['cron', 'sh', ['examples/integrations/cron/notify.sh', '2026-01-01'], null],
+    ['Claude Stop', ['-c', claudeHooks.Stop[0].hooks[0].command], { hook_event_name: 'Stop', session_id: 'sample-session', last_assistant_message: 'private output' }],
+    ['Claude Notification', ['-c', claudeHooks.Notification[0].hooks[0].command], { hook_event_name: 'Notification', session_id: 'sample-session', notification_type: 'permission_prompt', message: 'private output' }],
+    ['Codex Stop', ['-c', codexHooks.Stop[0].hooks[0].command], { hook_event_name: 'Stop', session_id: 'sample-session', turn_id: 'sample-turn', last_assistant_message: 'private output' }],
+    ['GitHub Actions', ['-c', workflowNotify], null],
+    ['cron', ['examples/integrations/cron/notify.sh', '2026-01-01'], null],
   ] as const;
 
-  it.each(agentCases)('sends a valid, repeatable %s request to a local mock', async (name, command, args, event) => {
+  it.each(agentCases)('sends a valid, repeatable %s request to a local mock', async (name, args, event) => {
     const first = requests.length;
-    for (let attempt = 0; attempt < 2; attempt++) await run(command, [...args], JSON.stringify(event));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const output = await run('sh', [...args], JSON.stringify(event));
+      if (name === 'Codex Stop') expect(JSON.parse(output)).toEqual({});
+    }
     const pair = requests.slice(first);
     expect(pair).toHaveLength(2);
     expect(pair[1]).toEqual(pair[0]);
@@ -119,7 +128,7 @@ describe.sequential('copyable provider and agent examples', () => {
   it('ignores reentrant Stop hooks without posting', async () => {
     const count = requests.length;
     for (const agent of ['claude-code', 'codex']) {
-      await run('node', [`examples/integrations/${agent}/hook.mjs`], JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: true }));
+      await run('node', [`examples/integrations/${agent}/hook.mjs`], JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: true, session_id: 'sample-session', turn_id: 'sample-turn' }));
     }
     expect(requests).toHaveLength(count);
   });
