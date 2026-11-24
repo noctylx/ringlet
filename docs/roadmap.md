@@ -23,9 +23,9 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 
 ## v0.2：降低接入摩擦
 
-- Docker 镜像与 docker-compose 示例，多架构构建（amd64/arm64）。
-- Agent 与自动化集成示例：Claude Code hooks、Codex、GitHub Actions、cron + curl。
-- 通道预设库：基于现有声明式 HTTP 通道，提供飞书、钉钉、企业微信、Telegram、Discord、ntfy 等预设配置；预设只是 YAML，不引入新的适配器代码。
+- [x] [Docker 镜像与 Compose 示例](deployment.md#docker-compose)，CI 构建并测试 amd64 和 arm64。
+- [x] [Agent 与自动化集成示例](../examples/integrations/README.md)，含 Claude Code hooks、Codex、GitHub Actions、cron + curl。
+- [x] [声明式 HTTP 通道预设](../examples/providers/README.md)，含飞书、钉钉、企业微信、Telegram、Discord 和 ntfy。
 - 通道格式降级与 warnings，清楚标注截断和不支持字段。
 
 ## v0.3：可运维

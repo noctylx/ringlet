@@ -1,0 +1,25 @@
+# Discord execute webhook: content is limited to 2,000 characters and mentions are disabled.
+# Local mock or trusted relay endpoint. Apply vendor size limits before submission.
+providers:
+  discord:
+    driver: http
+    options_schema:
+      type: object
+      additionalProperties: false
+    credentials_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        authorization: { type: string, minLength: 1 }
+    request:
+      method: POST
+      url: http://127.0.0.1:8788/discord
+      encoding: json
+      headers:
+        Authorization: { secret: authorization, omit_if_missing: true }
+      body:
+        content: { field: message.body }
+        allowed_mentions: { literal: { parse: [] } }
+    response:
+      accepted:
+        http_status: [200, 204]

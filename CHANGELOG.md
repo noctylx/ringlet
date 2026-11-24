@@ -4,6 +4,7 @@
 
 ### 打包与发布
 
+- 增加非 root、多阶段 Docker 镜像和本机 Compose 演示。CI 验证 Linux amd64 和 arm64 镜像，SQLite 存放在本机卷。
 - 增加 `@noctylx/ringlet` npm 包，提供 `ringlet` 命令，并在 CI 中安装实际压缩包验证 CLI。
 - 增加 npm 首发指南和后续版本的 GitHub Actions Trusted Publishing 工作流。
 - 在 Linux 上用 Node.js 22 和 24 验证类型、测试、文档、构建和 npm 包。
@@ -16,6 +17,8 @@
 
 ### 协议与文档
 
+- 增加 Claude Code、Codex、GitHub Actions 和 cron + curl 集成示例。
+- 增加飞书、钉钉、企业微信、Telegram、Discord 和 ntfy 的声明式 HTTP 预设与字段限制。
 - 新增英文 README，中英文版在顶部互相链接，并显示主分支的 CI 状态。
 - 发布可重现生成的 OpenAPI 3.1、响应 JSON Schema；增加消息提交/状态/错误/健康响应的契约测试。
 - 增加配置、通道、接入与部署指南，明确至少一次尝试、期限、异步供应商确认与客户端重试。

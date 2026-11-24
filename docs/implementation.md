@@ -21,11 +21,14 @@
 - `init`、`serve`、`config check`、`send`、`inspect`、`stats`。`init` 生成 Webhook 配置、来源令牌和哈希。服务提供存活/就绪检查，SIGTERM 停止领取并等待在途任务。
 - `send` 支持两种互斥的输入方式。可用 `--file` 提交 JSON，也可直接提供必填的 `--type`、`--title`、`--body`，以及可选的 `--severity`（默认 `info`）和可重复的 `--tag`。两种方式都需要 `--token-file`，并使用服务端同一套幂等规则。直接传参按消息 v1 契约在本地校验。
 - 存储落结果失败时停止新领取、等其他在途结果收尾，再退出；未保存结果通过租约恢复。
+- [Docker Compose](deployment.md#docker-compose) 提供非 root 镜像、本机卷和 mock 接收端。CI 为 Linux amd64 和 arm64 分别构建、收发并验证容器重建后的幂等重放。
+- [集成示例](../examples/integrations/README.md) 覆盖 Claude Code Stop 和 Notification、Codex Stop、GitHub Actions 及 cron + curl，使用本机 mock 核对请求。
+- [声明式通道预设](../examples/providers/README.md) 覆盖六个通道，测试验证请求体和接受条件。嵌套文本对象使用明确导出的扩展。含 URL 凭据的通道通过受信任的中继保留凭据。
 
 ## 当前边界
 
 - 供应商接受请求记为 `accepted`，不代表手机展示或微信收到；未实现 Server酱异步回执查询。
-- 无管理员人工重试/延期、route explain、热更新、UI、Docker 镜像和独立来源适配器。
+- 无管理员人工重试/延期、route explain、热更新、UI 和独立来源适配器。
 - 投递为至少一次尝试语义：远端已接受但本地未记录时，恢复可能重复。Bark 使用稳定短 ID 降低影响。
 - 配置升级仅支持当前 payload v1；当前数据库版本不是 1 时拒绝打开，尚无跨版本升级工具。
 - `send` 单次调用，不自动重试；未提供 `--key` 时生成随机键。调用失败再次运行时必须显式复用原键。

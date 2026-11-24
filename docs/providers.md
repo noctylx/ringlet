@@ -79,6 +79,8 @@ response.accepted.http_status 必须为 2xx 的非空数组，可附加 json_equ
 
 读取响应体最多 64 KiB。网络/超时/超大响应有限重试；非 JSON 无法满足 JSON 条件。仅当 accepted 条件匹配时，从 provider_message_id_path 提取字符串/数字 ID（最多 256 字符），不会返回原始响应。所有规则错误码须为固定的小写安全标识。
 
+[通道预设](../examples/providers/README.md) 提供飞书、钉钉、企业微信、Telegram、Discord 和 ntfy 的 YAML、字段限制及本机 mock 验证入口。
+
 ## 历史任务与配置变更
 
 入队时保存映射、选中内容、无密钥 options、响应规则、超时和重试策略，发送时只注入当前凭据。修改 providers 定义不会重新渲染老任务。删除目标或改其身份/options，使历史任务永久失败；更换接收人必须提升 identity_version。

@@ -10,4 +10,4 @@ createServer((request, response) => {
       response.writeHead(204).end();
     } catch { response.writeHead(400).end(); }
   });
-}).listen(8788, '127.0.0.1', () => console.log('Mock receiver listening on http://127.0.0.1:8788'));
+}).listen(8788, process.env.MOCK_RECEIVER_HOST ?? '127.0.0.1', () => console.log('Mock receiver listening on port 8788'));

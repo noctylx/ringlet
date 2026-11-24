@@ -83,7 +83,7 @@ source/type/severity/tags_all/metadata 条件为 AND；多条规则命中的目�
 
 ## 当前边界
 
-`202` 表示持久接收，`accepted` 表示供应商接受了请求，不代表设备已展示或用户已读。投递为至少一次语义：远端已接受但本地未保存结果时，恢复可能重复。暂无回执查询、人工重试、UI、热更新、Docker 镜像和多副本调度。完整说明见 [实现状态](docs/implementation.md)，后续计划见 [路线图](docs/roadmap.md)。
+`202` 表示持久接收，`accepted` 表示供应商接受了请求，不代表设备已展示或用户已读。投递为至少一次语义：远端已接受但本地未保存结果时，恢复可能重复。暂无回执查询、人工重试、UI、热更新和多副本调度。完整说明见 [实现状态](docs/implementation.md)，后续计划见 [路线图](docs/roadmap.md)。
 
 ## 从源码运行
 
@@ -121,7 +121,9 @@ pnpm start stats --config config.local.yaml
 | 接入发送端 | [接入指南](docs/integration.md)、[fetch 示例](examples/send.mjs) |
 | 了解协议 | [HTTP API](docs/api.md)、[消息格式](docs/message-format.md)、[OpenAPI](docs/openapi.json) |
 | 配置与新增通道 | [配置参考](docs/configuration.md)、[通道参考](docs/providers.md)、[声明式 HTTP 示例](examples/http-provider.example.yaml) |
-| 部署与排障 | [部署指南](docs/deployment.md)、[systemd](deploy/ringlet.service) |
+| Agent 与自动化 | [集成示例](examples/integrations/README.md) |
+| 通道预设 | [预设库](examples/providers/README.md) |
+| 部署与排障 | [部署指南](docs/deployment.md)、[Docker Compose](docs/deployment.md#docker-compose)、[systemd](deploy/ringlet.service) |
 | 了解实现 | [架构](docs/architecture.md)、[当前状态](docs/implementation.md)、[路线图](docs/roadmap.md) |
 | 参与开发 | [贡献指南](CONTRIBUTING.md)、[变更记录](CHANGELOG.md)、[公开材料规则](docs/privacy-review.md) |
 

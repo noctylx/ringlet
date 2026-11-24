@@ -1,6 +1,32 @@
 # 部署与运维
 
-Ringlet 是常驻 Node.js 服务加本地 SQLite，不需要 Redis。当前生产建议选择受支持的 Node.js LTS、pnpm 10、本地磁盘和单实例。原生 SQLite 模块在缺少预编译包时需要 C/C++ 编译工具。尚未完成 Linux 小 VPS 的 CPU/RSS、arm64 或满盘验收；本机通过不等于全部部署环境通过。
+Ringlet 是常驻 Node.js 服务加本地 SQLite，不需要 Redis。当前生产建议选择受支持的 Node.js LTS、pnpm 10、本地磁盘和单实例。原生 SQLite 模块在缺少预编译包时需要 C/C++ 编译工具。Linux 小 VPS 的 CPU/RSS、架构性能和满盘验收仍待补充。
+
+## Docker Compose
+
+从仓库根目录用 Docker Engine 和 Compose v2 启动本机演示。
+
+```sh
+docker compose -f docker-compose.example.yml up --build --wait
+```
+
+在另一个终端发送示例消息并查询状态。需要 `curl` 和 `jq`。
+
+```sh
+TOKEN=$(cat examples/docker/source-token.fixture)
+ID=$(curl --fail --silent --show-error http://127.0.0.1:8787/v1/messages \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: compose:readme-sample' --data-binary @examples/message.minimal.json | jq -er .id)
+curl --fail --silent --show-error "http://127.0.0.1:8787/v1/messages/$ID" \
+  -H "Authorization: Bearer $TOKEN"
+docker compose -f docker-compose.example.yml logs mock
+```
+
+投递是异步的。如果状态仍为 `pending` 或 `sending`，稍后重复查询，直到看到 `accepted`。mock 日志会记录消息和投递 ID。用 `docker compose -f docker-compose.example.yml down` 停止，命名卷会保留队列。另有 [Compose 冒烟检查](../scripts/check-compose.sh) 验证容器用户、收发和重建后重放。
+
+镜像按目标架构安装 `better-sqlite3`。依赖构建阶段含编译工具，运行阶段以 `node`（UID/GID 1000）启动。演示仅在宿主机回环地址发布 HTTP 端口，容器内使用 Compose 网络访问 mock。示例令牌是公开测试值。部署时换成自己的只读配置和凭据，保证 UID 1000 有读权限，且让 `storage.path` 落在挂载于 `/var/lib/ringlet` 的本机卷上。
+
+**SQLite 数据及 `-wal`、`-shm` 和 `.lock` 文件必须放在同一块本机存储。** 命名卷必须由本机文件系统提供，不能指向 NFS、SMB 或其他共享网络盘。每个队列仅运行一个 Ringlet 实例。
 
 ## Linux / systemd
 
