@@ -18,11 +18,8 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 
 ## v0.1：首次发布
 
-- npm 首发；远程 CI 实际运行通过后再在 README 标注徽章。
-- README 首屏改为场景优先：解决什么问题、一条安装命令、一个最短示例；实现细节下沉到 docs。
-- 英文 README（或中英双语首屏）。
+- 按下方发布条件完成 npm 首发和公开安装验收。
 - 简短演示：Agent 任务结束 → 手机收到推送 → `ringlet inspect` 查看每一路结果。
-- 确定版本策略与支持矩阵（见下方发布条件）。
 
 ## v0.2：降低接入摩擦
 
@@ -60,4 +57,11 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 
 ## 发布条件
 
-新使用者能从零配置来源与目标，提交 Agent 示例事件、查询每路结果，并通过模拟单路失败验证恢复。项目已采用 [MIT 许可证](../LICENSE)；版本策略和支持矩阵需在正式发布前确定。CI 配置本身不代表所有平台已验证，记录实际运行结果后再声明支持。
+- [x] 采用 [MIT 许可证](../LICENSE)。
+- [x] Linux 主分支 CI 的 Node.js 22 和 24 均通过，README 徽章指向主分支 CI。 [运行记录](https://github.com/noctylx/ringlet/actions/runs/45466324443)
+- [x] 中英文 README 提供相同的安装、上手及文档入口，`pnpm docs:check` 通过。 [中文 README](../README.md) · [英文 README](../README.en.md)
+- [x] 明确 SemVer 规则、破坏性变更处理和已验证的 Node.js／平台组合。 [发布指南](releasing.md)
+- [x] `pnpm package:check` 通过。在干净目录中全局安装 `npm pack` 产物，按两份 README 初始化、发送、查询并验证同键重放。 [包体验收步骤](releasing.md#构建和验证)
+- [x] 模拟其中一路暂时失败，验证重启后仅重试失败目标。 [重试测试](../tests/core.test.ts)
+- [ ] 向公共 npm 发布 `@noctylx/ringlet@0.1.0`，确认版本可查询。 [首次发布步骤](releasing.md#首次发布)
+- [ ] 从干净目录执行 `npm install -g @noctylx/ringlet`，按 README 跑通上手流程。 [中文 README](../README.md) · [英文 README](../README.en.md)

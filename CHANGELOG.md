@@ -7,6 +7,7 @@
 - 增加 `@noctylx/ringlet` npm 包，提供 `ringlet` 命令，并在 CI 中安装实际压缩包验证 CLI。
 - 增加 npm 首发指南和后续版本的 GitHub Actions Trusted Publishing 工作流。
 - 在 Linux 上用 Node.js 22 和 24 验证类型、测试、文档、构建和 npm 包。
+- 在发布指南中记录 SemVer 兼容性约定、已验证的 Node.js 与平台组合，以及用 npm 压缩包全局安装并验收 README 的步骤。
 
 ### CLI
 
