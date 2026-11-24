@@ -15,7 +15,7 @@ try {
   const [archive] = Object.values(metadata);
   assert.equal(Object.keys(metadata).length, 1, 'Expected exactly one npm archive');
   const files = new Set(archive.files.map(file => file.path));
-  const required = ['LICENSE', 'README.md', 'package.json', 'dist/src/cli.js', 'dist/schemas/message-v1.schema.json'];
+  const required = ['LICENSE', 'README.md', 'README.en.md', 'package.json', 'dist/src/cli.js', 'dist/schemas/message-v1.schema.json'];
   for (const file of required) assert.ok(files.has(file), `Missing package file: ${file}`);
   for (const file of files) {
     assert.ok(required.includes(file) || /^dist\/src\/[^/]+\.js$/.test(file), `Unexpected package file: ${file}`);

@@ -1,5 +1,7 @@
 # Ringlet
 
+[English](README.en.md) · [![CI](https://github.com/noctylx/ringlet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noctylx/ringlet/actions/workflows/ci.yml)
+
 <img src="assets/ringlet-icon-v2.png" alt="Ringlet 图标，一条输入分发到两个目标" width="104" height="104">
 
 **给 AI Agent 和脚本用的自托管通知路由。**
@@ -85,10 +87,9 @@ source/type/severity/tags_all/metadata 条件为 AND；多条规则命中的目�
 
 ## 从源码运行
 
-需要 Node.js 22.12+ 和 pnpm 10。
+需要 Node.js 22.12+ 和 pnpm 10。先克隆 [Ringlet 仓库](https://github.com/noctylx/ringlet)，然后运行以下命令。
 
 ```bash
-git clone https://github.com/noctylx/ringlet.git
 cd ringlet
 pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test && pnpm docs:check && pnpm build
