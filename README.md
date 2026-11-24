@@ -1,5 +1,7 @@
 # Ringlet
 
+[English](README.en.md) · [![CI](https://github.com/noctylx/ringlet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noctylx/ringlet/actions/workflows/ci.yml)
+
 <img src="assets/ringlet-icon-v2.png" alt="Ringlet 图标，一条输入分发到两个目标" width="104" height="104">
 
 **给 AI Agent 和脚本用的自托管通知路由。**
@@ -36,22 +38,29 @@ flowchart LR
 
 ```bash
 npm install -g @noctylx/ringlet
-ringlet init --webhook-url https://webhook.example.com/notify
+ringlet init
 ringlet config check
 ringlet serve
 ```
 
-`ringlet init` 在当前目录生成 `config.local.yaml`、`secrets/source-token` 和令牌哈希，不覆盖已有文件。省略 `--webhook-url` 时使用本机模拟接收端 `http://127.0.0.1:8788/notify`。如果 npm 跳过了 `better-sqlite3` 的安装脚本，改用 `npm install -g --allow-scripts=better-sqlite3 @noctylx/ringlet`。
+`ringlet init` 在当前目录生成 `config.local.yaml`、`secrets/source-token` 和令牌哈希，不覆盖已有文件。默认投递到本机模拟接收端 `http://127.0.0.1:8788/notify`。如果 npm 跳过了 `better-sqlite3` 的安装脚本，改用 `npm install -g --allow-scripts=better-sqlite3 @noctylx/ringlet`。
 
-另开一个终端，发送一条 Agent 完成事件并查看每一路结果：
+在另一个终端启动模拟接收端。
+
+```bash
+node -e 'require("node:http").createServer((req, res) => { req.on("end", () => res.writeHead(204).end()); req.resume() }).listen(8788, "127.0.0.1")'
+```
+
+在第三个终端进入初始化时的目录，创建并发送 Agent 完成事件。
 
 ```bash
 printf '%s\n' '{"type":"agent.run.completed","title":"Agent 执行完成","body":"Ringlet 测试通知"}' > message.json
 ringlet send --file message.json --token-file secrets/source-token --key agent-run:sample-001:completed
-ringlet inspect msg_REPLACE_WITH_RESPONSE_ID
 ```
 
-用同一个 `--key` 再发一次，会返回同一 ID 和 `duplicate=true`，不会重复推送。任何语言都可以直接调用 HTTP 接口，见 [接入指南](docs/integration.md) 和 [fetch 示例](examples/send.mjs)。
+用 `ringlet inspect MESSAGE_ID` 查看各路结果，`MESSAGE_ID` 替换为发送响应里的 `id`。用同一个 `--key` 和同样的消息再发一次，会返回同一 ID 和 `duplicate=true`，不会重复推送。
+
+任何语言都可以直接调用 HTTP 接口，见 [接入指南](docs/integration.md) 和 [fetch 示例](examples/send.mjs)。
 
 ## 规则分发
 
@@ -79,13 +88,12 @@ source/type/severity/tags_all/metadata 条件为 AND；多条规则命中的目�
 
 ## 从源码运行
 
-需要 Node.js 22.12+ 和 pnpm 10。
+需要 Node.js 22.12+ 和 pnpm 10。先克隆 [Ringlet 仓库](https://github.com/noctylx/ringlet)，然后运行以下命令。
 
 ```bash
-git clone https://github.com/noctylx/ringlet.git
 cd ringlet
 pnpm install --frozen-lockfile
-pnpm typecheck && pnpm docs:check && pnpm test && pnpm build
+pnpm typecheck && pnpm test && pnpm docs:check && pnpm build
 pnpm init:local
 ```
 
@@ -96,13 +104,13 @@ pnpm mock
 ```
 
 ```bash
-pnpm start -- serve --config config.local.yaml
+pnpm start serve --config config.local.yaml
 ```
 
 ```bash
-pnpm start -- send --file examples/message.minimal.json --token-file secrets/source-token --key agent-run:sample-001:completed
-pnpm start -- inspect msg_REPLACE_WITH_RESPONSE_ID --config config.local.yaml
-pnpm start -- stats --config config.local.yaml
+pnpm start send --file examples/message.minimal.json --token-file secrets/source-token --key agent-run:sample-002:completed
+pnpm start inspect msg_REPLACE_WITH_RESPONSE_ID --config config.local.yaml
+pnpm start stats --config config.local.yaml
 ```
 
 本机管理命令只读数据库；远程发送方用同一来源 Bearer 令牌请求 `GET /v1/messages/{id}`。连接失败、429 或 503 后重试必须复用原幂等键和原消息内容。测试只连接本机模拟端点，不需要供应商账号。
