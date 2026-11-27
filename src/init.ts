@@ -33,7 +33,11 @@ export function initConfig(configFile: string, webhookUrl: string, port: number)
       storage: { path: './data/notify.sqlite' },
       sources: { agent_runner: { token_hash_file: './secrets/source-token.sha256', allowed_destinations: ['local-hook'] } },
       destinations: { 'local-hook': { provider: 'webhook', identity_version: '1', options: { url: webhookUrl } } },
-      routes: [{ id: 'agent-completed', match: { source: 'agent_runner', type: 'agent.run.completed' }, send_to: ['local-hook'] }],
+      routes: [
+        { id: 'agent-completed', match: { source: 'agent_runner', type: 'agent.run.completed' }, send_to: ['local-hook'] },
+        { id: 'agent-failed', match: { source: 'agent_runner', type: 'agent.run.failed' }, send_to: ['local-hook'] },
+        { id: 'agent-notification', match: { source: 'agent_runner', type: 'agent.notification' }, send_to: ['local-hook'] },
+      ],
     });
     const config = openSync(configPath, 'wx', 0o600);
     configCreated = true;

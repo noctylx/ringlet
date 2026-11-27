@@ -6,9 +6,9 @@
 
 **Self-hosted notification outbox for AI agents and scripts.**
 
-An agent runs for 40 minutes, fails, and you find out the next morning. With one HTTP request, any program can use Ringlet to route an event to Bark, ServerChan, a webhook, or another HTTP channel. Each delivery has a record and retries independently. An idempotency key prevents duplicate submissions from queuing another delivery.
+An agent runs for 40 minutes, fails, and you find out the next morning. With one HTTP request, any program can use Ringlet to route an event to Bark, ServerChan, Feishu, Lark, a webhook, or another HTTP channel. Each delivery has a record and retries independently. An idempotency key prevents duplicate submissions from queuing another delivery.
 
-- **Use your existing channels.** Bark, ServerChan, and webhooks are built in. Configure other HTTP services in YAML without installing a dedicated app.
+- **Use your existing channels.** Bark, ServerChan, webhooks, and [Feishu and Lark custom bots](docs/providers.md#飞书与-lark-自定义机器人) are built in. Configure other HTTP services in YAML.
 - **Track each delivery.** Each destination has its own queue entry, retry schedule, and delivery record. Pending work resumes after a restart.
 - **Queue messages durably.** Ringlet deduplicates by idempotency key and writes atomically to SQLite before returning `202`.
 - **Keep deployment small.** Run one Node.js process with one SQLite data directory. Ringlet runs without Redis, an SDK, or a plugin platform.

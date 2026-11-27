@@ -7,13 +7,13 @@
 **给 AI Agent 和脚本用的自托管通知路由。**
 *Self-hosted notification outbox for AI agents and scripts.*
 
-Agent 跑了 40 分钟，失败了你却第二天才知道？Ringlet 让任何程序只发一条 HTTP 请求，就按规则同时推送到 Bark、Server酱、Webhook 或任意 HTTP 通道；每一路都有投递记录，失败自动重试，重复提交不会重复推送。
+Agent 跑了 40 分钟，失败了你却第二天才知道？Ringlet 让任何程序只发一条 HTTP 请求，就按规则同时推送到 Bark、Server酱、飞书、Lark、Webhook 或其他 HTTP 通道；每一路都有投递记录，失败自动重试，重复提交不会重复推送。
 
 *One POST from your agent, cron job or CI — routed to every channel you already use, with per-channel retries, idempotency and delivery records.*
 
-- **用你已有的通道**：Bark、Server酱、Webhook 内置；其他简单 HTTP 服务只写 YAML 即可接入，无需专用 App。
+- **用你已有的通道**：内置 Bark、Server酱、Webhook 和 [飞书 / Lark 自定义机器人](docs/providers.md#飞书与-lark-自定义机器人)。其他简单 HTTP 服务可通过 YAML 接入。
 - **每一路都查得到**：每个目标独立排队、独立重试、独立记录结果，重启后自动恢复。
-- **不重复、不丢**：幂等键去重，SQLite 原子落盘，`202` 返回即已持久接收。
+- **提交幂等，消息持久化**：幂等键去重，SQLite 原子落盘，`202` 返回即已持久接收。
 - **部署很轻**：一个 Node.js 进程 + 一个 SQLite 数据目录，不需要 Redis、SDK 或插件平台。
 
 ```mermaid

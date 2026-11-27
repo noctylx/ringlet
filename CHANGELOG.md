@@ -12,13 +12,15 @@
 
 ### CLI
 
-- 新增 `ringlet init`，在新目录生成 Webhook 配置、来源令牌和哈希，保护已有配置和凭据。
+- 新增 `ringlet init`，在新目录生成 Webhook 配置、来源令牌和哈希，保护已有配置和凭据。默认路由覆盖 Agent 完成、失败和通知事件。
 - `ringlet send` 可用 `--type`、`--title`、`--body` 直接发送消息，并支持可选的 `--severity` 和可重复的 `--tag`。直接传参与 `--file` 互斥。
 
 ### 协议与文档
 
 - 增加 Claude Code、Codex、GitHub Actions 和 cron + curl 集成示例。
 - 增加飞书、钉钉、企业微信、Telegram、Discord 和 ntfy 的声明式 HTTP 预设与字段限制。
+- 内置飞书和 Lark 自定义机器人直连，普通消息可投递纯文本。Webhook URL 和签名密钥从凭据文件读取，签名按发送时间计算。
+- 声明式通道的凭据 schema 接受空对象时允许省略 `credential_file`，可直接使用无认证 ntfy 示例。
 - 新增英文 README，中英文版在顶部互相链接，并显示主分支的 CI 状态。
 - 发布可重现生成的 OpenAPI 3.1、响应 JSON Schema；增加消息提交/状态/错误/健康响应的契约测试。
 - 增加配置、通道、接入与部署指南，明确至少一次尝试、期限、异步供应商确认与客户端重试。

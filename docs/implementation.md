@@ -15,10 +15,10 @@
 - SQLite v1 事务迁移、WAL/FULL、幂等、容量原子检查、独立投递和 attempts 记录。
 - 全局/每目标并发、单飞 tick、租约、未知结果恢复、条件结果提交、消息到期、历史清理和幂等墓碑。
 - 指数表退避与 0.8–1.2 抖动、Retry-After（最多一天）、有限重试、请求超时、64 KiB 响应限制、拒绝重定向。
-- Bark、Server酱、Webhook；通过 YAML 定义额外 HTTP 通道，支持 JSON/form、字段/选项/密钥/字面量映射和业务码分类。
+- 内置 Bark、Server酱、Webhook、飞书和 Lark 自定义机器人。飞书和 Lark 使用标准消息字段生成文本，Webhook URL 与可选签名密钥从凭据文件读取。通过 YAML 定义额外 HTTP 通道，支持 JSON/form、字段/选项/密钥/字面量映射和业务码分类。
 - 无密钥任务快照、显式 metadata/extensions 导出、目标身份指纹；旧任务不根据新规则重建。
 - SQLite 辅助锁文件上的 OS 独占锁：跨进程拒绝同库第二个调度器，崩溃后释放，无需删除 PID 文件。
-- `init`、`serve`、`config check`、`send`、`inspect`、`stats`。`init` 生成 Webhook 配置、来源令牌和哈希。服务提供存活/就绪检查，SIGTERM 停止领取并等待在途任务。
+- `init`、`serve`、`config check`、`send`、`inspect`、`stats`。`init` 生成 Webhook 配置、来源令牌和哈希，以及完成、失败和通知事件的路由。服务提供存活/就绪检查，SIGTERM 停止领取并等待在途任务。
 - `send` 支持两种互斥的输入方式。可用 `--file` 提交 JSON，也可直接提供必填的 `--type`、`--title`、`--body`，以及可选的 `--severity`（默认 `info`）和可重复的 `--tag`。两种方式都需要 `--token-file`，并使用服务端同一套幂等规则。直接传参按消息 v1 契约在本地校验。
 - 存储落结果失败时停止新领取、等其他在途结果收尾，再退出；未保存结果通过租约恢复。
 - [Docker Compose](deployment.md#docker-compose) 提供非 root 镜像、本机卷和 mock 接收端。CI 为 Linux amd64 和 arm64 分别构建、收发并验证容器重建后的幂等重放。
@@ -46,6 +46,8 @@
 `0.1.0` 的 npm 压缩包已在临时全局前缀安装。两份 README 的上手示例均已用本机模拟接收端跑通，`inspect` 返回 `accepted`，同键重放返回同一消息 ID 和 `duplicate=true`。公开发布和按包名安装的验收状态见 [发布条件](roadmap.md#发布条件)。
 
 测试先于实现运行并观察失败，再逐项补齐实现。Vitest 覆盖消息契约、HTTP 来源鉴权与并发幂等、原子容量、独立重试、租约恢复、TTL/清理、慢目标、配置化通道、字段类型、密钥快照隔离、限流、目标删除、Retry-After、Server酱业务码和存储落结果故障。
+
+飞书和 Lark 通过本机 HTTP mock 验证普通消息、签名、凭据轮换、限流和拒绝响应，并核对 SQLite 任务快照不含凭据。另有无认证 ntfy 和新初始化路由的验证。
 
 CLI 测试覆盖缺少必填参数、字段值无效，以及直接传参和 `--file` 混用的情况。子进程集成测试使用本机临时端口启动服务，直接传参提交虚构事件，通过模拟接收端确认投递，并查询状态。SIGKILL 后用同库重启，直接传参或改用 `--file` 以同键重放均返回原消息 ID，无重复投递；同键更改正文则返回冲突。最后验证 SIGTERM 正常退出。
 

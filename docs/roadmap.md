@@ -12,7 +12,7 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 
 - 单 package TypeScript、Fastify HTTP、SQLite 持久队列。
 - 来源隔离、消息契约、规则、幂等与原子容量。
-- 内置通道、声明式 HTTP、独立重试、租约与重启恢复。
+- 内置 Bark、Server酱、Webhook、飞书和 Lark 自定义机器人，以及声明式 HTTP、独立重试、租约与重启恢复。
 - 本机 CLI（含 `init` 和 `send` 直接传参）、systemd 示例、OpenAPI 与协议/故障测试。
 - 独立虚构的 Agent 示例，以及接入、配置、部署文档。
 

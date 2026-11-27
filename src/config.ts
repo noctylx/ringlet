@@ -3,12 +3,14 @@ import { resolve, dirname } from 'node:path';
 import { parse } from 'yaml';
 import { Ajv } from 'ajv';
 import { stable } from './message.js';
+import { isGroupRobot, parseGroupRobotCredentials } from './group-robot.js';
 import type { Config, HttpProvider, Mapping } from './types.js';
 const ajv = new Ajv({ strict: false });
 function assert(ok: unknown, text = 'invalid_config'): asserts ok { if (!ok) throw new Error(text); }
 function keys(o: any, allowed: string[]) { assert(o && typeof o === 'object' && !Array.isArray(o)); for (const k of Object.keys(o)) assert(allowed.includes(k), `unknown_config_field:${k}`); }
 function integer(n: any, min: number, max = 1e9) { assert(Number.isInteger(n) && n >= min && n <= max); }
 export function httpUrl(s: string) { const u = new URL(s); assert(['http:', 'https:'].includes(u.protocol) && !u.username && !u[['pass', 'word'].join('') as keyof URL] && !u.hash, 'invalid_endpoint'); }
+function isBuiltIn(provider: string) { return ['bark', 'serverchan', 'webhook'].includes(provider) || isGroupRobot(provider); }
 export function validateSchema(schema: any, value: unknown) { assert(ajv.compile(schema)(value), 'invalid_provider_options_or_credentials'); }
 export function fingerprint(destination: Config['destinations'][string]) { return stable([destination.provider, destination.identity_version, destination.options]); }
 function checkExport(policy: any) {
@@ -71,15 +73,20 @@ export function parseConfig(raw: any, base = process.cwd()): Config {
   integer(c.storage.history_retention_days, 1); integer(c.storage.idempotency_retention_days, c.storage.history_retention_days); integer(c.storage.max_pending_deliveries, 1);
   for (const k of ['concurrency','per_destination_concurrency','request_timeout_seconds','lease_seconds','max_attempts'] as const) integer(c.delivery[k], 1, k.includes('concurrency') ? 256 : 86400);
   assert(c.delivery.per_destination_concurrency <= c.delivery.concurrency); assert(c.delivery.lease_seconds > c.delivery.request_timeout_seconds); assert(Array.isArray(c.delivery.retry_delays_seconds) && c.delivery.retry_delays_seconds.length > 0); c.delivery.retry_delays_seconds.forEach(x => integer(x, 1, 86400));
-  for (const [id,p] of Object.entries(c.providers)) { assert(!['bark','serverchan','webhook'].includes(id)); checkProvider(p); }
+  for (const [id,p] of Object.entries(c.providers)) { assert(!isBuiltIn(id)); checkProvider(p); }
   for (const [id,d] of Object.entries(c.destinations)) {
     assert(/^[a-z][a-z0-9_-]{0,63}$/.test(id)); keys(d, ['provider','identity_version','credential_file','options']);
     assert(typeof d.identity_version === 'string' && d.identity_version.length > 0); d.options ??= {};
-    assert(['bark','serverchan','webhook'].includes(d.provider) || c.providers[d.provider], 'unknown_provider');
+    assert(isBuiltIn(d.provider) || c.providers[d.provider], 'unknown_provider');
     if (d.credential_file) d.credential_file = resolve(base, d.credential_file);
     if (c.providers[d.provider]) {
       validateSchema(c.providers[d.provider].options_schema, d.options);
-      validateSchema(c.providers[d.provider].credentials_schema, JSON.parse(readFileSync(d.credential_file!, 'utf8')));
+      const credentials = d.credential_file ? JSON.parse(readFileSync(d.credential_file, 'utf8')) : {};
+      validateSchema(c.providers[d.provider].credentials_schema, credentials);
+    } else if (isGroupRobot(d.provider)) {
+      keys(d.options, []);
+      assert(d.credential_file, 'missing_credential_file');
+      parseGroupRobotCredentials(readFileSync(d.credential_file, 'utf8'));
     } else if (d.provider === 'webhook') {
       keys(d.options, ['url','export']); httpUrl(d.options.url); if (d.options.export) checkExport(d.options.export);
     } else {

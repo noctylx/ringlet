@@ -101,6 +101,24 @@ describe.sequential('copyable provider and agent examples', () => {
     expect(requests.at(-1)?.body).toEqual(expectedBody);
   });
 
+  it('loads the documented ntfy destination without credentials and sends a local request', async () => {
+    const guide = read('examples/providers/README.md');
+    const destinationBlock = guide.match(/```yaml\n([\s\S]*?)\n```/)?.[1];
+    expect(destinationBlock).toBeDefined();
+    const { destinations } = parse(destinationBlock!);
+    const { providers } = parse(read('examples/providers/ntfy.yaml'));
+    providers.ntfy.request.url = `${baseUrl}/ntfy`;
+    const config = parseConfig({ providers, destinations,
+      sources: { app: { token_hash_file: './hash', allowed_destinations: ['local-ntfy'] } }, routes: [],
+    }, dir);
+    const prepared = prepareDelivery(config, 'local-ntfy', sampleMessage, 'msg_example', 'del_example', {});
+    expect(await sendDelivery(config, { ...prepared, id: 'del_example' })).toMatchObject({ kind: 'accepted' });
+    expect(requests.at(-1)?.headers.authorization).toBeUndefined();
+    expect(requests.at(-1)?.body).toEqual({ topic: 'sample-events', title: 'Sample agent', message: text });
+    providers.ntfy.credentials_schema.required = ['authorization'];
+    expect(() => parseConfig({ providers, destinations, routes: [] }, dir)).toThrow('invalid_provider_options_or_credentials');
+  });
+
   const agentCases = [
     ['Claude Stop', ['-c', claudeHooks.Stop[0].hooks[0].command], { hook_event_name: 'Stop', session_id: 'sample-session', last_assistant_message: 'private output' }],
     ['Claude Notification', ['-c', claudeHooks.Notification[0].hooks[0].command], { hook_event_name: 'Notification', session_id: 'sample-session', notification_type: 'permission_prompt', message: 'private output' }],
