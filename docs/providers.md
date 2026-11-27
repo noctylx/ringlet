@@ -35,9 +35,11 @@ destinations:
 
 本机验证时，将 `{"webhook_url":"http://127.0.0.1:8788/feishu"}` 写入凭据文件，并在另一个终端从仓库根目录运行 `pnpm mock`。测试 Lark 时将路径改为 `/lark`。运行 `ringlet config check`，再用 [README 上手命令](../README.md#三分钟上手) 发送普通消息并检查状态。模拟接收端按机器人协议应答。
 
-实际部署只使用 HTTPS Webhook URL，回环地址允许 HTTP 供本机 mock 使用。URL、签名密钥和生成的签名均不进入任务快照。文本由 `title`、`body` 和可选 `url` 以空行拼接。Markdown 保留原文，metadata 和 extensions 均不发送。Ringlet 在入队前以 20,000 字节为上限检查序列化 JSON，并预留签名空间。超限返回 `422 unsupported_content`。HTTP 限流和已知的机器人业务限流会重试。已知的签名或策略拒绝会标记为永久失败。
+实际部署只使用 HTTPS Webhook URL，回环地址允许 HTTP 供本机 mock 使用。URL、签名密钥和生成的签名均不进入任务快照。文本由 `title`、`body` 和可选 `url` 以空行拼接。Markdown 保留原文，metadata 和 extensions 均不发送。两份官方指南的请求体上限均为 20 KB，Ringlet 按 20,000 字节检查序列化 JSON，并预留签名空间。超限返回 `422 unsupported_content`。
 
-验证覆盖本机 mock 收发、签名、凭据轮换和响应分类。真实群收件待验证。 [飞书自定义机器人指南](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot) · [Lark 自定义机器人指南](https://open.larksuite.com/document/client-docs/bot-v3/add-custom-bot)
+机器人签名使用 `timestamp + "\n" + signing_secret` 作为 HMAC-SHA256 的键，对空内容计算并做 Base64 编码。机器人要求签名时间戳与服务端相差不超过一小时。业务码 `11232` 代表限流，Ringlet 会重试。`19021`（签名或时间戳）、`19022`（IP 白名单）、`19024`（关键词）和 `9499`（请求格式）会标记为永久失败。
+
+验证覆盖本机 mock 收发、签名、凭据轮换和响应分类。真实群收件待验证。 [飞书自定义机器人指南](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot) · [Lark 自定义机器人指南](https://open.larksuite.com/document/client-docs/bot-v3/add-custom-bot?lang=en-US)
 
 ## Webhook 出站协议 v1
 

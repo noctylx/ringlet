@@ -12,13 +12,14 @@ import { prepareDelivery, sendDelivery } from '../src/providers.js';
 let directory: string;
 let mockUrl: string;
 let reply: object;
-const requests: { url: string | undefined; body: unknown }[] = [];
+let httpStatus: number;
+const requests: { url: string | undefined; method: string | undefined; contentType: string | undefined; body: unknown }[] = [];
 const server = createServer((request, response) => {
   let data = '';
   request.on('data', chunk => { data += chunk; });
   request.on('end', () => {
-    requests.push({ url: request.url, body: JSON.parse(data) });
-    response.writeHead(200, { 'Content-Type': 'application/json', 'Retry-After': '12' });
+    requests.push({ url: request.url, method: request.method, contentType: request.headers['content-type'], body: JSON.parse(data) });
+    response.writeHead(httpStatus, { 'Content-Type': 'application/json', 'Retry-After': '12' });
     response.end(JSON.stringify(reply));
   });
 });
@@ -26,7 +27,8 @@ const server = createServer((request, response) => {
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'ringlet-bot-'));
   requests.length = 0;
-  reply = { code: 0 };
+  reply = { code: 0, msg: 'success', data: {}, StatusCode: 0, StatusMessage: 'success' };
+  httpStatus = 200;
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Expected TCP address');
@@ -68,7 +70,7 @@ it.each(['feishu-bot', 'lark-bot'])('sends an ordinary message through the queue
     expect(queued).not.toContain('local-only-metadata');
     await hub.tick();
     expect(hub.get('agent_runner', id)?.status).toBe('accepted');
-    expect(requests).toEqual([{ url: `/${hookPath}`, body: expectedBody }]);
+    expect(requests).toEqual([{ url: `/${hookPath}`, method: 'POST', contentType: 'application/json; charset=utf-8', body: expectedBody }]);
   } finally {
     hub.close();
   }
@@ -88,7 +90,7 @@ it('signs with each attempt’s time and re-reads rotated credentials', async ()
   clock.mockReturnValue(1700000001000);
   reply = { StatusCode: 0 };
   expect(await sendDelivery(config, task)).toMatchObject({ kind: 'accepted' });
-  expect(requests).toEqual([
+  expect(requests.map(({ url, body }) => ({ url, body }))).toEqual([
     { url: '/first-hook', body: { ...expectedBody, timestamp: '1700000000', sign: 'C+Py+S+emirv7FNb6kTSI/DBD94xmv+6//a5sYYj+xw=' } },
     { url: '/rotated-hook', body: { ...expectedBody, timestamp: '1700000001', sign: 'YBH640a31CJ1qwvmkswCjIfSFCT1KEFa8UNSK0zfiO4=' } },
   ]);
@@ -98,6 +100,21 @@ it('signs with each attempt’s time and re-reads rotated credentials', async ()
   writeFileSync(join(directory, 'robot.json'), '{"webhook_url":"file:///foo"}');
   expect(await sendDelivery(config, task)).toEqual({ kind: 'permanent_failure', code: 'credential_unavailable' });
   expect(requests).toHaveLength(3);
+});
+
+it.each([
+  { status: 200, response: { code: 9499, msg: 'Bad Request' }, kind: 'permanent_failure', code: 'provider_rejected' },
+  { status: 200, response: { code: 19022, msg: 'Ip Not Allowed' }, kind: 'permanent_failure', code: 'provider_rejected' },
+  { status: 200, response: { code: 19024, msg: 'Key Words Not Found' }, kind: 'permanent_failure', code: 'provider_rejected' },
+  { status: 200, response: { code: '0', StatusCode: 0 }, kind: 'retryable', code: 'invalid_response' },
+  { status: 429, response: { code: 0 }, kind: 'retryable', code: 'provider_rejected', retryAfterMs: 12000 },
+])('classifies a robot response with HTTP $status and $response.code', async ({ status, response, ...outcome }) => {
+  httpStatus = status;
+  reply = response;
+  writeCredential('robot');
+  const config = parseConfig(configFor('feishu-bot'), directory);
+  const task = { id: 'del_fixture', ...prepareDelivery(config, 'robot', normalize(message), 'msg_fixture', 'del_fixture', {}) };
+  expect(await sendDelivery(config, task)).toMatchObject({ ...outcome, httpStatus: status });
 });
 
 it('rejects oversized rendered JSON before enqueue and malformed credentials before startup', () => {
@@ -129,7 +146,8 @@ it('delivers the three sample Agent event types with a freshly initialized confi
     for (const id of ids) expect(hub.get('agent_runner', id)?.status).toBe('accepted');
     expect(requests).toHaveLength(types.length);
     for (const type of types) expect(requests).toContainEqual({
-      url: '/webhook', body: expect.objectContaining({ message: expect.objectContaining({ type }) }),
+      url: '/webhook', method: 'POST', contentType: 'application/json; charset=utf-8',
+      body: expect.objectContaining({ message: expect.objectContaining({ type }) }),
     });
   } finally {
     hub.close();
