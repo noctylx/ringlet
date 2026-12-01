@@ -34,16 +34,17 @@ flowchart LR
 
 ## 三分钟上手
 
-需要 Node.js 22.12+。npm 首发后可直接安装；SQLite 原生依赖在没有预编译包时需要 C/C++ 构建工具。
+使用 Node.js 22.12 或更新版本。Ringlet 已发布到公共 npm，可以直接全局安装。 [npm 包](https://www.npmjs.com/package/@noctylx/ringlet)
 
 ```bash
 npm install -g @noctylx/ringlet
+ringlet --help
 ringlet init
 ringlet config check
 ringlet serve
 ```
 
-`ringlet init` 在当前目录生成 `config.local.yaml`、`secrets/source-token` 和令牌哈希，不覆盖已有文件。默认投递到本机模拟接收端 `http://127.0.0.1:8788/notify`。如果 npm 跳过了 `better-sqlite3` 的安装脚本，改用 `npm install -g --allow-scripts=better-sqlite3 @noctylx/ringlet`。
+`ringlet init` 在当前目录生成 `config.local.yaml`、`secrets/source-token` 和令牌哈希，不覆盖已有文件。默认投递到本机模拟接收端 `http://127.0.0.1:8788/notify`。安装特定版本和排查 `better-sqlite3` 原生依赖见 [npm 安装说明](docs/deployment.md#npm-安装)。
 
 在另一个终端启动模拟接收端。
 

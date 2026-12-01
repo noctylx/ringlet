@@ -2,10 +2,14 @@
 
 ## Unreleased
 
+- 更新中英文 README 和部署指南，补充公共 npm 安装、版本固定和原生依赖排查说明。
+
+## 0.1.0
+
 ### 打包与发布
 
 - 增加非 root、多阶段 Docker 镜像和本机 Compose 演示。CI 验证 Linux amd64 和 arm64 镜像，SQLite 存放在本机卷。
-- 增加 `@noctylx/ringlet` npm 包，提供 `ringlet` 命令，并在 CI 中安装实际压缩包验证 CLI。
+- 首次发布 `@noctylx/ringlet`，提供 `ringlet` 命令。CI 验证实际压缩包，公共 npm 全局安装和中英文上手流程均通过。
 - 增加 npm 首发指南和后续版本的 GitHub Actions Trusted Publishing 工作流。
 - 在 Linux 上用 Node.js 22 和 24 验证类型、测试、文档、构建和 npm 包。
 - 在发布指南中记录 SemVer 兼容性约定、已验证的 Node.js 与平台组合，以及用 npm 压缩包全局安装并验收 README 的步骤。
@@ -36,7 +40,7 @@
 - 已入队任务继续使用原快照，不会自动应用新导出规则。升级前检查/排空队列；更改目标 options 将使旧身份任务失败，不能视为静默更新。
 - 数据库版本与消息 v1 默认值不变，无数据迁移；消费者应忽略新增可选响应字段。
 
-## 0.1.0
+### 基础功能
 
 - 初始 HTTP 接收、来源认证、路由、持久队列和跨重启独立重试。
 - 内置 Bark、Server酱、Webhook，以及 YAML 声明式 HTTP 执行器。
