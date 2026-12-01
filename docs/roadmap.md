@@ -63,5 +63,5 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 - [x] 明确 SemVer 规则、破坏性变更处理和已验证的 Node.js／平台组合。 [发布指南](releasing.md)
 - [x] `pnpm package:check` 通过。在干净目录中全局安装 `npm pack` 产物，按两份 README 初始化、发送、查询并验证同键重放。 [包体验收步骤](releasing.md#构建和验证)
 - [x] 模拟其中一路暂时失败，验证重启后仅重试失败目标。 [重试测试](../tests/core.test.ts)
-- [ ] 向公共 npm 发布 `@noctylx/ringlet@0.1.0`，确认版本可查询。 [首次发布步骤](releasing.md#首次发布)
-- [ ] 从干净目录执行 `npm install -g @noctylx/ringlet`，按 README 跑通上手流程。 [中文 README](../README.md) · [英文 README](../README.en.md)
+- [x] `@noctylx/ringlet@0.1.0` 已在公共 npm 发布并标记为 `latest`。 [npm 版本页](https://www.npmjs.com/package/@noctylx/ringlet/v/0.1.0)
+- [x] 用空缓存和临时全局前缀运行 `npm install -g @noctylx/ringlet`，按两份 README 跑通上手流程。 [中文 README](../README.md) · [英文 README](../README.en.md)
