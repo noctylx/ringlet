@@ -1,0 +1,17 @@
+name: Ringlet local notification example
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RINGLET_TOKEN_FILE: examples/docker/source-token.fixture
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f docker-compose.example.yml up --build --wait
+      - run: sh examples/integrations/github-actions/notify.sh
+      - if: always()
+        run: docker compose -f docker-compose.example.yml down --volumes

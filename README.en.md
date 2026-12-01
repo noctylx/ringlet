@@ -6,9 +6,9 @@
 
 **Self-hosted notification outbox for AI agents and scripts.**
 
-An agent runs for 40 minutes, fails, and you find out the next morning. With one HTTP request, any program can use Ringlet to route an event to Bark, ServerChan, a webhook, or another HTTP channel. Each delivery has a record and retries independently. An idempotency key prevents duplicate submissions from queuing another delivery.
+An agent runs for 40 minutes, fails, and you find out the next morning. With one HTTP request, any program can use Ringlet to route an event to Bark, ServerChan, Feishu, Lark, a webhook, or another HTTP channel. Each delivery has a record and retries independently. An idempotency key prevents duplicate submissions from queuing another delivery.
 
-- **Use your existing channels.** Bark, ServerChan, and webhooks are built in. Configure other HTTP services in YAML without installing a dedicated app.
+- **Use your existing channels.** Bark, ServerChan, webhooks, and [Feishu and Lark custom bots](docs/providers.md#飞书与-lark-自定义机器人) are built in. Configure other HTTP services in YAML.
 - **Track each delivery.** Each destination has its own queue entry, retry schedule, and delivery record. Pending work resumes after a restart.
 - **Queue messages durably.** Ringlet deduplicates by idempotency key and writes atomically to SQLite before returning `202`.
 - **Keep deployment small.** Run one Node.js process with one SQLite data directory. Ringlet runs without Redis, an SDK, or a plugin platform.
@@ -80,7 +80,7 @@ A rule matches when all specified `source`, `type`, `severity`, `tags_all`, and 
 
 ## Current limits
 
-A `202` confirms that Ringlet stored the message durably. An `accepted` delivery means the provider accepted the request. Device display and read status are outside Ringlet's visibility. Delivery attempts are at least once. If a provider accepts a request and Ringlet stops before saving the result, recovery may repeat the attempt. The current release has no receipt lookup, manual retries, web UI, hot reload, Docker image, or multi-instance scheduling. See the [implementation status](docs/implementation.md) and [roadmap](docs/roadmap.md).
+A `202` confirms that Ringlet stored the message durably. An `accepted` delivery means the provider accepted the request. Device display and read status are outside Ringlet's visibility. Delivery attempts are at least once. If a provider accepts a request and Ringlet stops before saving the result, recovery may repeat the attempt. The current release has no receipt lookup, manual retries, web UI, hot reload, or multi-instance scheduling. See the [implementation status](docs/implementation.md) and [roadmap](docs/roadmap.md).
 
 ## Run from source
 
@@ -118,7 +118,9 @@ Local administration commands open the database read-only. Remote senders query 
 | Connect a sender | [Integration guide](docs/integration.md), [fetch example](examples/send.mjs) |
 | Understand the protocol | [HTTP API](docs/api.md), [message format](docs/message-format.md), [OpenAPI](docs/openapi.json) |
 | Configure Ringlet or add a channel | [Configuration reference](docs/configuration.md), [provider reference](docs/providers.md), [declarative HTTP example](examples/http-provider.example.yaml) |
-| Deploy and troubleshoot | [Deployment guide](docs/deployment.md), [systemd](deploy/ringlet.service) |
+| Integrate agents and automation | [Integration examples](examples/integrations/README.md) |
+| Configure channel presets | [Provider presets](examples/providers/README.md) |
+| Deploy and troubleshoot | [Deployment guide](docs/deployment.md), [Docker Compose](docs/deployment.md#docker-compose), [systemd](deploy/ringlet.service) |
 | Understand the implementation | [Architecture](docs/architecture.md), [implementation status](docs/implementation.md), [roadmap](docs/roadmap.md) |
 | Contribute | [Contribution guide](CONTRIBUTING.md), [changelog](CHANGELOG.md), [public materials guidelines](docs/privacy-review.md) |
 

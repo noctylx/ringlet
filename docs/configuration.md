@@ -62,7 +62,7 @@ destinations:
 
 `provider` 是内置名称或 `providers` 下的声明式 ID。`identity_version` 是必填非空字符串，写数字版本时需加引号。`options` 默认空对象，各通道选项见 [通道参考](providers.md)。
 
-凭据文件仅在启动检查/实际发送时读取，不持久化到队列。内置 Bark/Server酱用纯文本密钥，声明式 HTTP 用 JSON 对象。内置 Webhook 不支持认证凭据；需要认证时使用声明式 HTTP，避免把 token 拼到 URL 中。
+凭据文件仅在启动检查/实际发送时读取，不持久化到队列。内置 Bark/Server酱用纯文本密钥，飞书/Lark 自定义机器人和声明式 HTTP 用 JSON 对象。声明式 HTTP 的凭据 schema 接受空对象时可省略 `credential_file`。内置 Webhook 不支持认证凭据；需要认证时使用声明式 HTTP，避免把 token 拼到 URL 中。
 
 更换设备、接收账号或地址时创建新目标 ID 或提升 identity_version；兼容的密钥轮换可保持版本。改变 options 也会改变目标指纹，旧任务将 failed/destination_changed；只改 routes 不会改变旧任务。修改声明式定义后，原有任务仍使用自己的协议快照。
 

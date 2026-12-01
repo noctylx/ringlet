@@ -1,0 +1,29 @@
+# Local demo. Start with docker compose -f docker-compose.example.yml up --build.
+services:
+  ringlet:
+    build: .
+    init: true
+    depends_on:
+      - mock
+    ports:
+      - "127.0.0.1:${RINGLET_PORT:-8787}:8787"
+    volumes:
+      - ringlet-data:/var/lib/ringlet
+      - ./examples/docker/config.example.yaml:/etc/ringlet/config.yaml:ro
+      - ./examples/docker/source-token.sha256:/etc/ringlet/source-token.sha256:ro
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8787/health/ready').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  mock:
+    image: node:24-bookworm-slim
+    user: node
+    environment:
+      MOCK_RECEIVER_HOST: 0.0.0.0
+    command: [node, /mock-receiver.mjs]
+    volumes:
+      - ./scripts/mock-receiver.mjs:/mock-receiver.mjs:ro
+volumes:
+  ringlet-data:

@@ -12,23 +12,20 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 
 - 单 package TypeScript、Fastify HTTP、SQLite 持久队列。
 - 来源隔离、消息契约、规则、幂等与原子容量。
-- 内置通道、声明式 HTTP、独立重试、租约与重启恢复。
+- 内置 Bark、Server酱、Webhook、飞书和 Lark 自定义机器人，以及声明式 HTTP、独立重试、租约与重启恢复。
 - 本机 CLI（含 `init` 和 `send` 直接传参）、systemd 示例、OpenAPI 与协议/故障测试。
 - 独立虚构的 Agent 示例，以及接入、配置、部署文档。
 
 ## v0.1：首次发布
 
-- npm 首发；远程 CI 实际运行通过后再在 README 标注徽章。
-- README 首屏改为场景优先：解决什么问题、一条安装命令、一个最短示例；实现细节下沉到 docs。
-- 英文 README（或中英双语首屏）。
+- 按下方发布条件完成 npm 首发和公开安装验收。
 - 简短演示：Agent 任务结束 → 手机收到推送 → `ringlet inspect` 查看每一路结果。
-- 确定版本策略与支持矩阵（见下方发布条件）。
 
 ## v0.2：降低接入摩擦
 
-- Docker 镜像与 docker-compose 示例，多架构构建（amd64/arm64）。
-- Agent 与自动化集成示例：Claude Code hooks、Codex、GitHub Actions、cron + curl。
-- 通道预设库：基于现有声明式 HTTP 通道，提供飞书、钉钉、企业微信、Telegram、Discord、ntfy 等预设配置；预设只是 YAML，不引入新的适配器代码。
+- [x] [Docker 镜像与 Compose 示例](deployment.md#docker-compose)，CI 构建并测试 amd64 和 arm64。
+- [x] [Agent 与自动化集成示例](../examples/integrations/README.md)，含 Claude Code hooks、Codex、GitHub Actions、cron + curl。
+- [x] [声明式 HTTP 通道预设](../examples/providers/README.md)，含飞书、钉钉、企业微信、Telegram、Discord 和 ntfy。
 - 通道格式降级与 warnings，清楚标注截断和不支持字段。
 
 ## v0.3：可运维
@@ -60,4 +57,11 @@ Ringlet 是给 AI Agent、自动化脚本和自托管服务用的通知发件箱
 
 ## 发布条件
 
-新使用者能从零配置来源与目标，提交 Agent 示例事件、查询每路结果，并通过模拟单路失败验证恢复。项目已采用 [MIT 许可证](../LICENSE)；版本策略和支持矩阵需在正式发布前确定。CI 配置本身不代表所有平台已验证，记录实际运行结果后再声明支持。
+- [x] 采用 [MIT 许可证](../LICENSE)。
+- [x] Linux 主分支 CI 的 Node.js 22 和 24 均通过，README 徽章指向主分支 CI。 [运行记录](https://github.com/noctylx/ringlet/actions/runs/45466324443)
+- [x] 中英文 README 提供相同的安装、上手及文档入口，`pnpm docs:check` 通过。 [中文 README](../README.md) · [英文 README](../README.en.md)
+- [x] 明确 SemVer 规则、破坏性变更处理和已验证的 Node.js／平台组合。 [发布指南](releasing.md)
+- [x] `pnpm package:check` 通过。在干净目录中全局安装 `npm pack` 产物，按两份 README 初始化、发送、查询并验证同键重放。 [包体验收步骤](releasing.md#构建和验证)
+- [x] 模拟其中一路暂时失败，验证重启后仅重试失败目标。 [重试测试](../tests/core.test.ts)
+- [ ] 向公共 npm 发布 `@noctylx/ringlet@0.1.0`，确认版本可查询。 [首次发布步骤](releasing.md#首次发布)
+- [ ] 从干净目录执行 `npm install -g @noctylx/ringlet`，按 README 跑通上手流程。 [中文 README](../README.md) · [英文 README](../README.en.md)

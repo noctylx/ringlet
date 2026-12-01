@@ -7,13 +7,13 @@
 **给 AI Agent 和脚本用的自托管通知路由。**
 *Self-hosted notification outbox for AI agents and scripts.*
 
-Agent 跑了 40 分钟，失败了你却第二天才知道？Ringlet 让任何程序只发一条 HTTP 请求，就按规则同时推送到 Bark、Server酱、Webhook 或任意 HTTP 通道；每一路都有投递记录，失败自动重试，重复提交不会重复推送。
+Agent 跑了 40 分钟，失败了你却第二天才知道？Ringlet 让任何程序只发一条 HTTP 请求，就按规则同时推送到 Bark、Server酱、飞书、Lark、Webhook 或其他 HTTP 通道；每一路都有投递记录，失败自动重试，重复提交不会重复推送。
 
 *One POST from your agent, cron job or CI — routed to every channel you already use, with per-channel retries, idempotency and delivery records.*
 
-- **用你已有的通道**：Bark、Server酱、Webhook 内置；其他简单 HTTP 服务只写 YAML 即可接入，无需专用 App。
+- **用你已有的通道**：内置 Bark、Server酱、Webhook 和 [飞书 / Lark 自定义机器人](docs/providers.md#飞书与-lark-自定义机器人)。其他简单 HTTP 服务可通过 YAML 接入。
 - **每一路都查得到**：每个目标独立排队、独立重试、独立记录结果，重启后自动恢复。
-- **不重复、不丢**：幂等键去重，SQLite 原子落盘，`202` 返回即已持久接收。
+- **提交幂等，消息持久化**：幂等键去重，SQLite 原子落盘，`202` 返回即已持久接收。
 - **部署很轻**：一个 Node.js 进程 + 一个 SQLite 数据目录，不需要 Redis、SDK 或插件平台。
 
 ```mermaid
@@ -83,7 +83,7 @@ source/type/severity/tags_all/metadata 条件为 AND；多条规则命中的目�
 
 ## 当前边界
 
-`202` 表示持久接收，`accepted` 表示供应商接受了请求，不代表设备已展示或用户已读。投递为至少一次语义：远端已接受但本地未保存结果时，恢复可能重复。暂无回执查询、人工重试、UI、热更新、Docker 镜像和多副本调度。完整说明见 [实现状态](docs/implementation.md)，后续计划见 [路线图](docs/roadmap.md)。
+`202` 表示持久接收，`accepted` 表示供应商接受了请求，不代表设备已展示或用户已读。投递为至少一次语义：远端已接受但本地未保存结果时，恢复可能重复。暂无回执查询、人工重试、UI、热更新和多副本调度。完整说明见 [实现状态](docs/implementation.md)，后续计划见 [路线图](docs/roadmap.md)。
 
 ## 从源码运行
 
@@ -121,7 +121,9 @@ pnpm start stats --config config.local.yaml
 | 接入发送端 | [接入指南](docs/integration.md)、[fetch 示例](examples/send.mjs) |
 | 了解协议 | [HTTP API](docs/api.md)、[消息格式](docs/message-format.md)、[OpenAPI](docs/openapi.json) |
 | 配置与新增通道 | [配置参考](docs/configuration.md)、[通道参考](docs/providers.md)、[声明式 HTTP 示例](examples/http-provider.example.yaml) |
-| 部署与排障 | [部署指南](docs/deployment.md)、[systemd](deploy/ringlet.service) |
+| Agent 与自动化 | [集成示例](examples/integrations/README.md) |
+| 通道预设 | [预设库](examples/providers/README.md) |
+| 部署与排障 | [部署指南](docs/deployment.md)、[Docker Compose](docs/deployment.md#docker-compose)、[systemd](deploy/ringlet.service) |
 | 了解实现 | [架构](docs/architecture.md)、[当前状态](docs/implementation.md)、[路线图](docs/roadmap.md) |
 | 参与开发 | [贡献指南](CONTRIBUTING.md)、[变更记录](CHANGELOG.md)、[公开材料规则](docs/privacy-review.md) |
 

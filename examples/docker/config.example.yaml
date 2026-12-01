@@ -1,0 +1,20 @@
+# Local demo only. The matching source token is a public synthetic fixture.
+server:
+  host: 0.0.0.0
+storage:
+  path: /var/lib/ringlet/notify.sqlite
+sources:
+  agent_runner:
+    token_hash_file: /etc/ringlet/source-token.sha256
+    allowed_destinations: [local-mock]
+destinations:
+  local-mock:
+    provider: webhook
+    identity_version: "1"
+    options:
+      url: http://mock:8788/notify
+routes:
+  - id: local-demo
+    match:
+      source: agent_runner
+    send_to: [local-mock]

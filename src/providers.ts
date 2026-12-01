@@ -3,6 +3,7 @@ import { HubError } from './types.js';
 import type { Config, Json, Mapping, Message, Prepared, SendResult, Task, Condition } from './types.js';
 import { fingerprint, validateSchema } from './config.js';
 import { sha256, stable } from './message.js';
+import { groupRobotSignature, isGroupRobot, parseGroupRobotCredentials, prepareGroupRobotMessage } from './group-robot.js';
 export function prepareDelivery(config: Config, destinationId: string, message: Message, messageId: string, deliveryId: string, presentation: Record<string, Json>): Prepared {
   const d = config.destinations[destinationId];
   const custom = config.providers[d.provider];
@@ -38,6 +39,8 @@ export function prepareDelivery(config: Config, destinationId: string, message: 
     // Server酱 limits title to 32 Unicode codepoints.
     prepared = { title: [...message.title].slice(0, 32).join(''), desp: message.body + (message.url ? `\n\n${message.url}` : ''), short: [...message.body].slice(0, 64).join(''), noip: '1', channel: d.options.channel ?? '9' };
     if (Buffer.byteLength(prepared.desp) > 32768) throw new HubError('unsupported_content', 422);
+  } else if (isGroupRobot(d.provider)) {
+    prepared = prepareGroupRobotMessage(message);
   } else {
     // Both business metadata and extensions require an explicit outbound allowlist.
     const publicMessage = { ...message, metadata: {} as Record<string, Json>, extensions: {} as Record<string, Json> };
@@ -76,7 +79,7 @@ export async function sendDelivery(config: Config, task: Task, fetcher: typeof f
     if (destination.credential_file) secretText = readFileSync(destination.credential_file, 'utf8').trim();
     if (task.transport.definition) {
       const definition = task.transport.definition;
-      const secrets = secretText ? JSON.parse(secretText) : {};
+      const secrets = destination.credential_file ? JSON.parse(secretText) : {};
       validateSchema(definition.credentials_schema, secrets);
       url = definition.request.url; encoding = definition.request.encoding; method = definition.request.method; body = {};
       for (const [k, m] of Object.entries(definition.request.body) as Array<[string, Mapping]>) {
@@ -97,6 +100,10 @@ export async function sendDelivery(config: Config, task: Task, fetcher: typeof f
     } else if (task.provider === 'serverchan') {
       if (!/^[A-Za-z0-9_-]+$/.test(secretText)) return { kind: 'permanent_failure', code: 'invalid_credentials' };
       url = 'https://sctapi.ftqq.com/' + encodeURIComponent(secretText) + '.send'; body = task.prepared; encoding = 'form';
+    } else if (isGroupRobot(task.provider)) {
+      const { webhookUrl, signingSecret } = parseGroupRobotCredentials(secretText);
+      url = webhookUrl;
+      body = signingSecret ? { ...task.prepared, ...groupRobotSignature(signingSecret) } : task.prepared;
     } else { url = task.transport.options.url; body = task.prepared; }
   } catch { return { kind: 'permanent_failure', code: 'credential_unavailable' }; }
   headers['Content-Type'] = encoding === 'json' ? 'application/json; charset=utf-8' : 'application/x-www-form-urlencoded';
@@ -122,6 +129,13 @@ export async function sendDelivery(config: Config, task: Task, fetcher: typeof f
     } else if (response.ok) {
       if (task.provider === 'webhook' || (task.provider === 'bark' && json?.code === 200) || (task.provider === 'serverchan' && (json?.code === 0 && (json?.data?.errno === undefined || json.data.errno === 0)))) return { kind: 'accepted', httpStatus };
       if (task.provider === 'bark' && json?.code === 429) return { kind: 'retryable', code: 'provider_rate_limited', httpStatus, ...retryAfter };
+      if (isGroupRobot(task.provider)) {
+        const code = json?.code === undefined ? json?.StatusCode : json.code;
+        if (code === 0) return { kind: 'accepted', httpStatus };
+        if (code === 11232) return { kind: 'retryable', code: 'provider_rate_limited', httpStatus, ...retryAfter };
+        if (code === 19021) return { kind: 'permanent_failure', code: 'invalid_credentials', httpStatus };
+        if ([19022, 19024, 9499].includes(code)) return { kind: 'permanent_failure', code: 'provider_rejected', httpStatus };
+      }
     }
     if (response.ok) return { kind: 'retryable', code: 'invalid_response', httpStatus };
     return { ...retryAfter, kind: httpStatus === 408 || httpStatus === 429 || httpStatus >= 500 ? 'retryable' : 'permanent_failure', code: httpStatus >= 300 && httpStatus < 400 ? 'redirect_rejected' : 'provider_rejected', httpStatus };

@@ -1,0 +1,29 @@
+# Feishu custom robot: text messages, up to 20 KiB for the entire request. The content extension must be {text: string}.
+# Local mock or trusted relay endpoint. Apply vendor size limits before submission.
+providers:
+  feishu:
+    driver: http
+    options_schema:
+      type: object
+      additionalProperties: false
+    credentials_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        authorization: { type: string, minLength: 1 }
+    export:
+      extension_namespaces: [com.example.robot_text]
+    request:
+      method: POST
+      url: http://127.0.0.1:8788/feishu
+      encoding: json
+      headers:
+        Authorization: { secret: authorization, omit_if_missing: true }
+      body:
+        msg_type: { literal: text }
+        content: { field: message.extensions.com.example.robot_text }
+    response:
+      accepted:
+        http_status: [200]
+        json_equals:
+          - { path: [code], value: 0 }

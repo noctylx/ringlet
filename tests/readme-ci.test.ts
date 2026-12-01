@@ -41,4 +41,13 @@ describe('public CI and README entry points', () => {
   it('keeps both READMEs linked to the same local guides and examples', () => {
     expect(relativeLinks(read('README.en.md'))).toEqual(relativeLinks(read('README.md')));
   });
+
+  it('documents every Linux CI Node version with a main-branch run as evidence', () => {
+    const releaseGuide = read('docs/releasing.md');
+    const rows = [...releaseGuide.matchAll(/^\| Ubuntu Linux x64 \| (\d+)\.x \| \[[^\]]+\]\(([^)]+)\) \|$/gm)];
+    expect(rows.map(([, major]) => Number(major))).toEqual(workflow.jobs.verify.strategy.matrix.node);
+    for (const [, , evidence] of rows) {
+      expect(evidence.startsWith(`${repository}/actions/runs/`)).toBe(true);
+    }
+  });
 });

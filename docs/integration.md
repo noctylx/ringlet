@@ -2,6 +2,8 @@
 
 服务端先配置来源、授权目标和路由，再将原始来源令牌交给发送者。所有消息通过同一个 `/v1/messages` 入口发送，无需 SDK。令牌仅代表来源，不包含目标的 Bark/Server酱凭据。
 
+[Agent 与自动化集成示例](../examples/integrations/README.md) 提供 Claude Code、Codex、GitHub Actions 和 cron 的本机演示。
+
 ## 一条事件、一份固定内容、一个键
 
 幂等键表示一个业务事件，按来源隔离；同键同内容返回原 ID，同键不同内容返回 409。示例 `agent-run:sample-run-001:failed`，长度 1–128 个 ASCII 可见字符（0x21–0x7E，不含空格）。不要每次 HTTP 重试生成新键，不要把检测时刻或会变化的标题重新写入同一事件。
