@@ -1,6 +1,23 @@
 # 部署与运维
 
-Ringlet 是常驻 Node.js 服务加本地 SQLite，不需要 Redis。当前生产建议选择受支持的 Node.js LTS、pnpm 10、本地磁盘和单实例。原生 SQLite 模块在缺少预编译包时需要 C/C++ 编译工具。Linux 小 VPS 的 CPU/RSS、架构性能和满盘验收仍待补充。
+Ringlet 是常驻 Node.js 服务加本地 SQLite，不需要 Redis。生产部署使用受支持的 Node.js 版本、本机存储和单实例。从源码构建时使用 pnpm 10。Linux 小 VPS 的 CPU/RSS、架构性能和满盘验收仍待补充。
+
+## npm 安装
+
+使用 Node.js 22.12 或更新版本，查看已验证的平台和版本组合。 [支持矩阵](releasing.md#支持矩阵)
+
+```bash
+npm install -g @noctylx/ringlet
+ringlet --help
+```
+
+默认安装 npm 的 `latest` 版本。部署时可用 `npm install -g @noctylx/ringlet@0.1.0` 固定版本。全局安装完成后，在准备存放配置与 SQLite 数据的目录执行初始化。 [npm 包](https://www.npmjs.com/package/@noctylx/ringlet) · [三分钟上手](../README.md#三分钟上手)
+
+如果 npm 跳过了 `better-sqlite3` 的安装脚本，支持 `--allow-scripts` 的 npm 版本可用下方命令重装。若平台缺少预编译包，安装脚本需要 Python 3 和符合 `node-gyp` 要求的 C/C++ 构建工具。
+
+```bash
+npm install -g --allow-scripts=better-sqlite3 @noctylx/ringlet
+```
 
 ## Docker Compose
 

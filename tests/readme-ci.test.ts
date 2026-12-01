@@ -38,6 +38,12 @@ describe('public CI and README entry points', () => {
     expect(top).toContain(`[![CI](${workflowUrl}/badge.svg?branch=main)](${workflowUrl})`);
   });
 
+  it.each(['README.md', 'README.en.md'])('%s links to the public npm package and verifies the CLI install', filename => {
+    const markdown = read(filename);
+    expect(markdown).toContain(`](https://www.npmjs.com/package/${pkg.name})`);
+    expect(markdown).toContain(`npm install -g ${pkg.name}\nringlet --help`);
+  });
+
   it('keeps both READMEs linked to the same local guides and examples', () => {
     expect(relativeLinks(read('README.en.md'))).toEqual(relativeLinks(read('README.md')));
   });

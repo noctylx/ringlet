@@ -1,6 +1,6 @@
 # npm 打包与发布
 
-公开包名为 `@noctylx/ringlet`，安装后命令为 `ringlet`。包内包含编译后的 JavaScript、运行所需的消息 Schema、README 和 MIT 许可证。
+公开包名为 `@noctylx/ringlet`，安装后命令为 `ringlet`。包内包含编译后的 JavaScript、运行所需的消息 Schema、README 和 MIT 许可证。用户可直接从公共 npm 安装。 [npm 安装说明](deployment.md#npm-安装)
 
 ## 版本策略
 
@@ -48,20 +48,11 @@ cd "$smoke_dir/sandbox"
 
 ## 首次发布
 
-使用有权发布 `@noctylx` scope 的 npm 账号登录。将下面的文件名换成验证步骤输出的确切路径，先检查发布预览，再发布同一个文件。
-
-```bash
-npm login --registry https://registry.npmjs.org/
-npm publish ./dist/npm/noctylx-ringlet-0.1.0.tgz --access public --dry-run
-npm publish ./dist/npm/noctylx-ringlet-0.1.0.tgz --access public
-npm view @noctylx/ringlet@0.1.0 version --registry https://registry.npmjs.org/
-```
-
-发布可按 npm 账号设置要求进行双重验证。从新目录用 `npm install -g @noctylx/ringlet` 安装公开版本，并按 README 再跑一次上手流程。确认发布记录和冒烟结果后，勾选 [发布条件](roadmap.md)。
+`0.1.0` 已使用 npm 账号双重验证完成首次公开发布。验收时核对了公共压缩包的 SHA-256，并在干净目录按包名全局安装，跑通中英文 README。 [npm 版本页](https://www.npmjs.com/package/@noctylx/ringlet/v/0.1.0) · [发布条件](roadmap.md#发布条件)
 
 ## 后续版本
 
-1. 把 [发布工作流](../.github/workflows/publish.yml) 合入 `main`。在 npm 包设置的 Trusted Publisher 中选择 GitHub Actions，填写 owner `noctylx`、repository `ringlet`、workflow `publish.yml`，允许 `npm publish`，环境名称留空。
+1. 在 npm 包设置的 Trusted Publisher 中选择 GitHub Actions，填写 owner `noctylx`、repository `ringlet`、workflow `publish.yml`，允许 `npm publish`，环境名称留空。 [发布工作流](../.github/workflows/publish.yml)
 2. 更新 `package.json` 的稳定版本和 `CHANGELOG.md`，检查通过后合入 `main`。
 3. 在该提交上创建并推送与 `package.json` 一致的 `v<版本>` 标签。以下以 `0.1.1` 为例。
 
@@ -70,6 +61,6 @@ npm view @noctylx/ringlet@0.1.0 version --registry https://registry.npmjs.org/
    git push origin v0.1.1
    ```
 
-4. GitHub Actions 核对标签版本，运行检查并验证安装，再通过 OIDC 发布验证过的同一个压缩包。发布成功后，使用 `npm view @noctylx/ringlet@0.1.1 version` 确认版本可见。
+4. GitHub Actions 核对标签版本，运行检查并验证安装，再通过 OIDC 发布验证过的同一个压缩包。发布成功后，用 `npm view @noctylx/ringlet@0.1.1 version` 确认版本可见，再用空缓存和临时全局前缀按包名安装。运行 `ringlet --help`，按 README 验证本机收发与同键重放。
 
 Trusted Publishing 使用工作流身份认证，GitHub 仓库无需配置 npm 写入令牌。参考 [npm Trusted Publishing 文档](https://docs.npmjs.com/trusted-publishers/)。

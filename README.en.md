@@ -31,16 +31,17 @@ flowchart LR
 
 ## Three-minute quick start
 
-Use Node.js 22.12 or later. The npm install command becomes available after the initial package release. When a prebuilt SQLite binary is unavailable, installing the native dependency requires C/C++ build tools.
+Use Node.js 22.12 or later. Ringlet is available for global installation from the public npm registry. [npm package](https://www.npmjs.com/package/@noctylx/ringlet)
 
 ```bash
 npm install -g @noctylx/ringlet
+ringlet --help
 ringlet init
 ringlet config check
 ringlet serve
 ```
 
-`ringlet init` creates `config.local.yaml`, `secrets/source-token`, and a token hash in the current directory. It preserves existing files and defaults to the local mock receiver at `http://127.0.0.1:8788/notify`. If npm skips the `better-sqlite3` install script, use `npm install -g --allow-scripts=better-sqlite3 @noctylx/ringlet`.
+`ringlet init` creates `config.local.yaml`, `secrets/source-token`, and a token hash in the current directory. It preserves existing files and defaults to the local mock receiver at `http://127.0.0.1:8788/notify`. See the [npm installation guide](docs/deployment.md#npm-安装) for pinning a version and troubleshooting `better-sqlite3`.
 
 Start the mock receiver in another terminal.
 
