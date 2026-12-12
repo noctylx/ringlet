@@ -1,6 +1,13 @@
-# v0.1 实现状态
+# 实现状态
 
 此页描述当前源码的能力。已发布版本和后续修复见[变更记录](../CHANGELOG.md)，后续设计目标见[路线图](roadmap.md)。
+
+## v0.2 开发版
+
+- `init --template generic` 接入任意合法事件，可指定来源名和五种内置通道。`test` 通过运行中的服务试发并查询状态。[初始化与试发](configuration.md#初始化与试发)
+- `list` 按来源、接收时间、事件类型、目标及两级状态查询。`route explain` 在本机预览规则、目标与通道限制。[运行说明](design/operations.md)
+- `init --record-only` 生成仅记录配置。`record_only: true` 路由可与异常推送并用，留档消息使用独立的 `recorded` 终态和历史容量。[仅记录与异常推送](configuration.md#仅记录与异常推送)
+- SQLite v1 → v2 事务迁移覆盖旧任务恢复、同键重放和迁移失败回滚。旧程序需要配套的 v1 快照。[备份、升级与回滚](deployment.md#备份升级与回滚)
 
 ## v0.1.1 待发布修复
 
@@ -17,13 +24,13 @@
 - SHA-256 来源令牌、固定长度比较、来源隔离查询、来源 token bucket 限流。
 - JSON Schema + Ajv 入站校验、语义预算与规范化；四级 severity、metadata、extensions。
 - 按 source/type/severity/tags_all/metadata 进行 AND 匹配；目标取并集，首条规则决定该目标展示配置。
-- SQLite v1 事务迁移、WAL/FULL、幂等、容量原子检查、独立投递和 attempts 记录。
+- SQLite 事务迁移、WAL/FULL、幂等、容量原子检查、独立投递和 attempts 记录。
 - 全局/每目标并发、单飞 tick、租约、未知结果恢复、条件结果提交、消息到期、历史清理和幂等墓碑。
 - 指数表退避与 0.8–1.2 抖动、Retry-After（最多一天）、有限重试、请求超时、64 KiB 响应限制、拒绝重定向。
 - 内置 Bark、Server酱、Webhook、飞书和 Lark 自定义机器人。飞书和 Lark 使用标准消息字段生成文本，Webhook URL 与可选签名密钥从凭据文件读取。通过 YAML 定义额外 HTTP 通道，支持 JSON/form、字段/选项/密钥/字面量映射和业务码分类。
 - 无密钥任务快照、显式 metadata/extensions 导出、目标身份指纹；旧任务不根据新规则重建。
 - SQLite 辅助锁文件上的 OS 独占锁：跨进程拒绝同库第二个调度器，崩溃后释放，无需删除 PID 文件。
-- `init`、`serve`、`config check`、`send`、`inspect`、`stats`。`init` 生成 Webhook 配置、来源令牌和哈希，以及完成、失败和通知事件的路由。服务提供存活/就绪检查，SIGTERM 停止领取并等待在途任务。
+- 默认 `init` 生成 Webhook 配置、来源令牌和哈希，以及完成、失败和通知事件的路由。`config check` 校验配置。`serve` 提供存活/就绪检查，SIGTERM 停止领取并等待在途任务。
 - `send` 支持两种互斥的输入方式。可用 `--file` 提交 JSON，也可直接提供必填的 `--type`、`--title`、`--body`，以及可选的 `--severity`（默认 `info`）和可重复的 `--tag`。两种方式都需要 `--token-file`，并使用服务端同一套幂等规则。直接传参按消息 v1 契约在本地校验。
 - 存储落结果失败时停止新领取、等其他在途结果收尾，再退出；未保存结果通过租约恢复。
 - [Docker Compose](deployment.md#docker-compose) 提供非 root 镜像、本机卷和 mock 接收端。CI 为 Linux amd64 和 arm64 分别构建、收发并验证容器重建后的幂等重放。
@@ -33,12 +40,12 @@
 ## 当前边界
 
 - 供应商接受请求记为 `accepted`，不代表手机展示或微信收到；未实现 Server酱异步回执查询。
-- 无管理员人工重试/延期、route explain、热更新、UI 和独立来源适配器。
+- 管理员人工重试、延期、配置热更新和 UI 尚未实现。
 - 投递为至少一次尝试语义：远端已接受但本地未记录时，恢复可能重复。Bark 使用稳定短 ID 降低影响。
-- 配置升级仅支持当前 payload v1；当前数据库版本不是 1 时拒绝打开，尚无跨版本升级工具。
+- 任务快照支持 payload v1。服务初始化空库、升级 v1 库或直接打开 v2 库。
 - `send` 单次调用，不自动重试；未提供 `--key` 时生成随机键。调用失败再次运行时必须显式复用原键。
-- `inspect` 默认只输出标识、状态与安全错误码，不显示正文或供应商原始响应；本机文件权限承担管理授权。
-- Bark 丢弃不支持字段；Server酱标题截为 32 码点、正文超出 32 KiB 时在入队前拒绝；未提供详细降级 warnings。Markdown 直接交给通道，未做通用格式转换。
+- `list`、`inspect` 和 `stats` 只读本地数据库，输出标识、时间、状态、计数和安全错误码。本机文件权限承担管理授权。
+- Bark 丢弃不支持字段。Server酱标题截为 32 码点、最终 desp 超出 32 KiB 时在入队前拒绝。`route explain` 输出预处理提示，Markdown 原文交给通道。
 - 没有高精度实时/严格顺序保证；空闲每秒扫描，系统时钟需正常校准。显著时钟跳变告警尚未实现。
 - 本地文件系统单实例；不支持 NFS、SQLite 网络盘、多副本调度和 Node cluster。SQLite 辅助 `.lock` 文件不可在运行中删除或替换。
 - 凭据文件在每次发送时读取；配置结构需重启生效。更换接收人需提升 identity_version，密钥轮换保留版本。

@@ -118,6 +118,8 @@ Ringlet deduplicates submissions per source within the key retention window. Del
 
 ## Run from source
 
+The **v0.2 development build** adds local recording, history filters, route previews, and test notifications. The npm quick start above works with the published v0.1.0 package. The first `serve` run on an existing installation upgrades SQLite to v2. [Back up the database and configuration first.](docs/deployment.md#备份升级与回滚)
+
 <details>
 <summary>Build and run the local example with Node.js 22.12+ and pnpm 10</summary>
 
@@ -135,6 +137,7 @@ Run `pnpm mock` and `pnpm start serve --config config.local.yaml` in separate te
 ```bash
 pnpm start send --file examples/message.minimal.json \
   --token-file secrets/source-token --key agent-run:source-001:completed
+pnpm start list --source agent_runner --since 1h
 pnpm start inspect MESSAGE_ID --config config.local.yaml
 pnpm start stats --config config.local.yaml
 ```
@@ -142,6 +145,26 @@ pnpm start stats --config config.local.yaml
 Tests use temporary SQLite databases and local mock endpoints. After changing the protocol, run `pnpm docs:generate` to update OpenAPI and `pnpm docs:check` to verify the documentation.
 
 </details>
+
+### Collect events locally and choose which ones to send
+
+After building from source, use a fresh configuration directory to try record-only mode. This example runs just the Ringlet service on port `8789`.
+
+```bash
+mkdir -p data/collector
+pnpm start init --record-only --source nas --config data/collector/config.yaml --port 8789
+pnpm start serve --config data/collector/config.yaml
+```
+
+Open another terminal at the repository root. Preview a sample message, submit a backup completion event with `test`, then list records from the past hour.
+
+```bash
+pnpm start route explain --file examples/message.minimal.json --config data/collector/config.yaml
+pnpm start test --type backup.completed --config data/collector/config.yaml
+pnpm start list --source nas --status recorded --since 1h --config data/collector/config.yaml
+```
+
+`recorded` means Ringlet stored the event locally with zero outbound requests. To send alerts, authorize a destination for the source and add a `send_to` rule. To start with a delivery channel, use `init --template generic` with a built-in provider. [Setup and test notifications](docs/configuration.md#初始化与试发) · [Local recording and alerts](docs/configuration.md#仅记录与异常推送) · [Route previews and history filters](docs/design/operations.md#预览一条消息)
 
 ## More documentation
 

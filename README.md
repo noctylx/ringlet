@@ -118,6 +118,8 @@ routes:
 
 ## 从源码运行
 
+**v0.2 开发版** 支持本机留档、按来源查历史、预览路由和试发。上面的 npm 快速上手适用于已发布的 v0.1.0。已有实例首次用新版 `serve` 启动时会自动升级 SQLite 到 v2，请先[备份数据库和配置](docs/deployment.md#备份升级与回滚)。
+
 <details>
 <summary>使用 Node.js 22.12+ 和 pnpm 10 构建并运行本机示例</summary>
 
@@ -135,6 +137,7 @@ pnpm init:local
 ```bash
 pnpm start send --file examples/message.minimal.json \
   --token-file secrets/source-token --key agent-run:source-001:completed
+pnpm start list --source agent_runner --since 1h
 pnpm start inspect MESSAGE_ID --config config.local.yaml
 pnpm start stats --config config.local.yaml
 ```
@@ -142,6 +145,26 @@ pnpm start stats --config config.local.yaml
 测试使用临时 SQLite 和本机模拟端点。修改协议后，运行 `pnpm docs:generate` 更新 OpenAPI，再用 `pnpm docs:check` 核对文档。
 
 </details>
+
+### 先收集，再选择提醒
+
+在已构建的仓库中，使用新的配置目录试用仅记录模式。此示例只需要 Ringlet 服务，端口为 `8789`。
+
+```bash
+mkdir -p data/collector
+pnpm start init --record-only --source nas --config data/collector/config.yaml --port 8789
+pnpm start serve --config data/collector/config.yaml
+```
+
+在仓库根目录另开终端。先预览一条消息，再用 `test` 提交一条备份完成事件，最后查最近一小时的记录。
+
+```bash
+pnpm start route explain --file examples/message.minimal.json --config data/collector/config.yaml
+pnpm start test --type backup.completed --config data/collector/config.yaml
+pnpm start list --source nas --status recorded --since 1h --config data/collector/config.yaml
+```
+
+`recorded` 表示已在本机留档，出站请求为零。需要推送异常时，给来源授权目标并添加一条 `send_to` 规则。也可以直接使用 `init --template generic` 和内置通道模板开始试发。[初始化与试发](docs/configuration.md#初始化与试发) · [仅记录与异常推送](docs/configuration.md#仅记录与异常推送) · [路由预览和历史筛选](docs/design/operations.md#预览一条消息)
 
 ## 更多文档
 
