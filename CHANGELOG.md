@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 扩展 `ringlet stats` 的 JSON 输出，增加队列占用、调度等待、退避、在途任务和终态失败原因汇总。
 - 支持 `ringlet init --record-only` 和显式 `record_only: true` 路由，新增 `recorded` 消息状态和独立历史容量。使用严格响应校验的客户端应先更新 schema，再启用仅记录规则。
 - **数据库升级**。首次运行新版 `serve` 会将 v1 库事务迁移至 v2，增加留档标记和查询索引。升级前备份数据库和配置，回滚 v0.1 时需恢复配套快照。详见[升级步骤](docs/deployment.md#备份升级与回滚)。
 - `init` 支持通用来源、指定来源名和五种内置通道模板。`ringlet test` 通过真实入口试发并查询各路结果。配置错误使用安全错误码。

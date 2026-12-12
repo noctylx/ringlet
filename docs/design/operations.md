@@ -47,6 +47,24 @@ ringlet inspect MESSAGE_ID
 
 `--status` 匹配消息聚合状态。`--destination` 与 `--delivery-status` 同时使用时必须命中同一路，结果仍包含该消息的全部目标和最近的安全错误码。可以用 `id` 继续查看投递尝试。历史查询使用本机文件权限，可跨来源查询，包括已从 YAML 删除的来源。
 
+## 判断队列是否积压
+
+运行 `ringlet stats` 读取同一时刻的 SQLite 快照。`messages` 和 `deliveries` 统计保留期内的消息和各状态投递。`queue` 按投递任务计数，一条消息发往三个目标占三个名额。
+
+| 字段 | 含义 |
+| --- | --- |
+| `active` | 占用队列容量的任务总数，等于下面四项之和 |
+| `ready` | 到达发送时间且仍在期限内，等待调度 |
+| `scheduled` | 尚未到下次发送时间，通常处于重试退避期 |
+| `sending` | 已领取，正在发送或等待租约恢复 |
+| `past_deadline` | 待发送任务已超过期限，等待维护扫描清理 |
+| `oldest_wait_seconds` | `ready` 和 `scheduled` 中最早创建的任务距今秒数 |
+| `oldest_due_seconds` | `ready` 中最早到达计划发送时间的任务已等待的秒数 |
+
+没有符合条件的任务时，等待时间为零。若 `ready` 与 `oldest_due_seconds` 持续增长，用 `ringlet list --delivery-status pending` 和 `ringlet list --delivery-status retrying` 定位目标。`scheduled` 增长时可检查通道限流与退避时间。
+
+`failures` 按终态 `failed`、`expired` 和最后一个安全错误码汇总，按数量降序排列。每路只计一次，部分失败消息中成功的目标单独计入 `accepted`。历史清理后计数随之减少。
+
 ## 健康与生命周期
 
 live 只表明存活；ready 检查数据库、调度年龄/活动、存储故障和停机状态。队列满不单独令 ready 失败，供应商失败也不代表入站不可用。没有独立 watchdog、事件循环指标或自动告警。

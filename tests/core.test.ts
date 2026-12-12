@@ -174,6 +174,52 @@ describe('durable submission and HTTP', () => {
   });
 });
 
+describe('queue statistics', () => {
+  it('separates overdue work from backoff, in-flight requests and past deadlines', () => {
+    const f = fixture();
+    let now = 1000;
+    const h = createHub(f.config, { now: () => now, random: () => 0.5 });
+    open.push(h);
+    const db = h.store.db;
+    h.submit('agent_runner', 'slow', event);
+    const first = h.store.claim(now, ['one'], 30000)!;
+    h.store.complete(first.id, first.lease_token!, { kind: 'retryable', code: 'provider_rate_limited' }, now);
+    h.store.claim(now, ['two'], 30000);
+    now += 1000;
+    h.submit('agent_runner', 'waiting', { ...event, metadata: {} });
+    h.submit('agent_runner', 'past', { ...event, metadata: {}, expires_in_seconds: 1 });
+    now += 2000;
+    expect(stats(db, now).queue).toEqual({
+      active: 4, ready: 1, scheduled: 1, sending: 1, past_deadline: 1,
+      oldest_wait_seconds: 3, oldest_due_seconds: 2,
+    });
+    expect(stats(db, now).failures).toEqual([]);
+    h.store.maintain(now, new Set());
+    expect(stats(db, now).queue).toMatchObject({ past_deadline: 0, active: 3 });
+    expect(stats(db, now).failures).toEqual([{ status: 'expired', code: 'deadline_exceeded', count: 1 }]);
+    expect(stats(db, 500).queue).toMatchObject({ ready: 0, scheduled: 2, oldest_wait_seconds: 0, oldest_due_seconds: 0 });
+    expect(stats(db, 6000).queue).toMatchObject({ ready: 2, scheduled: 0, oldest_due_seconds: 4 });
+  });
+
+  it('counts each failed destination once across attempts and removes pruned failures', async () => {
+    const f = fixture();
+    let now = 1000;
+    const h = hub(f.config, () => now, async task => task.attempt_count === 1
+      ? { kind: 'retryable', code: 'request_timeout' }
+      : { kind: 'permanent_failure', code: 'provider_rejected' });
+    h.submit('agent_runner', 'both', event);
+    await h.tick();
+    now += 7000;
+    await h.tick();
+    const snapshot = stats(h.store.db, now);
+    expect(snapshot.failures).toEqual([{ status: 'failed', code: 'provider_rejected', count: 2 }]);
+    expect(snapshot.queue).toMatchObject({ active: 0, oldest_wait_seconds: 0, oldest_due_seconds: 0 });
+    expect(JSON.stringify(snapshot)).not.toMatch(/Example|sandbox|request_timeout|agent_runner|https:/);
+    h.store.prune(now + 86400000, 1000);
+    expect(stats(h.store.db, now).failures).toEqual([]);
+  });
+});
+
 describe('independent retries and lease recovery', () => {
   it('only retries the failed target across restart and rejects stale lease completion', async () => {
     const f = fixture(); let now = 1000;

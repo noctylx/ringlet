@@ -79,6 +79,13 @@ it('lists recent messages by source, time and type, keeping partial failures vis
     expect(await list('--destination', 'phone', '--delivery-status', 'failed')).toEqual([]);
     expect(await list('--until', since)).toEqual([expect.objectContaining({ id: agent.id })]);
     expect(await list('--since', since, '--type', 'agent.notification')).toEqual([]);
+    const summary = await run(['stats'], dir);
+    expect(summary.code).toBe(0);
+    expect(JSON.parse(summary.output)).toMatchObject({
+      messages: { count: 3 }, queue: { active: 0, oldest_wait_seconds: 0 },
+      failures: [{ status: 'failed', code: 'provider_rejected', count: 2 }],
+    });
+    expect(summary.output).not.toMatch(/private-|example\.com|agent\.notification/);
     for (const args of [['--limit', '0'], ['--limit', '501'], ['--since', 'bad'], ['--status', 'bad'], ['--since', '1h', '--until', '2h']]) {
       expect((await run(['list', ...args], dir)).output).toContain('invalid_list_arguments');
     }
@@ -254,7 +261,7 @@ it('collects a notification locally with no outbound requests or delivery attemp
       const inspection = await run(['inspect', id], dir);
       expect(JSON.parse(inspection.output)).toMatchObject({ message: { id, status: 'recorded' }, deliveries: [], attempts: [] });
       const stats = await run(['stats'], dir);
-      expect(JSON.parse(stats.output)).toEqual({ messages: { count: 1, recorded: 1 }, deliveries: [] });
+      expect(JSON.parse(stats.output)).toMatchObject({ messages: { count: 1, recorded: 1 }, deliveries: [], queue: { active: 0 }, failures: [] });
     } finally { await app.close(); hub.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 20000);
@@ -376,7 +383,7 @@ it('initializes from an empty directory, delivers over HTTP, and recovers its pr
     expect(JSON.parse(conflict.output).error.code).toBe('idempotency_conflict');
     const stats = await run(['stats'], dir);
     expect(stats.code, stats.output).toBe(0);
-    expect(JSON.parse(stats.output)).toEqual({ messages: { count: 1 }, deliveries: [{ status: 'accepted', count: 1 }] });
+    expect(JSON.parse(stats.output)).toMatchObject({ messages: { count: 1 }, deliveries: [{ status: 'accepted', count: 1 }], queue: { active: 0 }, failures: [] });
     expect(requests).toHaveLength(1);
     const probe = await run(['test'], dir);
     expect(probe.code, probe.output).toBe(0);

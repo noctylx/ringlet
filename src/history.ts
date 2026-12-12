@@ -20,12 +20,40 @@ function recordingColumn(db: Database.Database) {
   return db.pragma('user_version', { simple: true }) === 1 ? '0' : 'record_only';
 }
 
-export function stats(db: Database.Database) {
+export function queueStats(db: Database.Database, now: number) {
+  // Use the due and lease indexes so scrapes do not scan retained terminal history.
+  const queue = db.prepare(`
+    SELECT count(*) FILTER (WHERE deadline_at > @now AND next_attempt_at <= @now) AS ready,
+           count(*) FILTER (WHERE deadline_at > @now AND next_attempt_at > @now) AS scheduled,
+           count(*) FILTER (WHERE deadline_at <= @now) AS past_deadline,
+           min(created_at) FILTER (WHERE deadline_at > @now) AS oldest,
+           min(next_attempt_at) FILTER (WHERE deadline_at > @now AND next_attempt_at <= @now) AS due,
+           (SELECT count(*) FROM deliveries WHERE status = 'sending') AS sending
+    FROM deliveries WHERE status IN ('pending','retrying')
+  `).get({ now }) as {
+    ready: number; scheduled: number; past_deadline: number; sending: number; oldest: number | null; due: number | null;
+  };
+  const { ready, scheduled, past_deadline, sending, oldest, due } = queue;
+  return {
+    active: ready + scheduled + past_deadline + sending,
+    ready, scheduled, sending, past_deadline,
+    oldest_wait_seconds: Math.max(0, now - (oldest ?? now)) / 1000,
+    oldest_due_seconds: Math.max(0, now - (due ?? now)) / 1000,
+  };
+}
+
+export function stats(db: Database.Database, now = Date.now()) {
   const count = db.prepare('SELECT count(*) FROM messages').pluck().get();
   const recorded = db.prepare(`SELECT count(*) FROM messages WHERE ${recordingColumn(db)} = 1`).pluck().get();
   return {
     messages: { count, ...(recorded ? { recorded } : {}) },
-    deliveries: db.prepare('SELECT status, count(*) count FROM deliveries GROUP BY status').all(),
+    deliveries: db.prepare('SELECT status, count(*) count FROM deliveries GROUP BY status ORDER BY status').all(),
+    queue: queueStats(db, now),
+    failures: db.prepare(`
+      SELECT status, coalesce(last_error_code, 'unknown') AS code, count(*) AS count
+      FROM deliveries WHERE status IN ('failed','expired')
+      GROUP BY status, code ORDER BY count DESC, status, code
+    `).all(),
   };
 }
 
