@@ -91,8 +91,9 @@ async function main() {
   process.once('SIGTERM', () => { void shutdown(0); }); process.once('SIGINT', () => { void shutdown(0); });
   try {
     await app.listen({ host: config.server.host, port: config.server.port });
-    scheduler = hub.run().catch(() => {
+    scheduler = hub.run().catch(error => {
       print({ event: 'scheduler_unavailable' });
+      if (shuttingDown) throw error;
       void shutdown(1);
     });
     print({ event: 'ready', host: config.server.host, port: config.server.port });

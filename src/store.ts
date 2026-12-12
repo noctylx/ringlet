@@ -19,6 +19,10 @@ export function createStore(config: Config, random: () => number = Math.random) 
   const version = db.pragma('user_version', { simple: true }) as number;
   if (version === 0) db.transaction(() => { db.exec(migration); db.prepare('INSERT INTO schema_migrations VALUES (1, ?)').run(Date.now()); db.pragma('user_version = 1'); }).immediate();
   else if (version !== 1) { db.close(); lock.close(); throw new Error('unsupported_database_version'); }
+  function isBusy(error: unknown) {
+    return error instanceof Database.SqliteError && /^SQLITE_BUSY(?:_|$)/.test(error.code)
+      && db.open && !db.inTransaction;
+  }
   function finalize(now: number) {
     db.prepare("UPDATE messages SET terminal_at=? WHERE terminal_at IS NULL AND NOT EXISTS (SELECT 1 FROM deliveries WHERE message_id=messages.id AND status IN ('pending','retrying','sending'))").run(now);
   }
@@ -104,5 +108,5 @@ export function createStore(config: Config, random: () => number = Math.random) 
       db.prepare('DELETE FROM idempotency WHERE retain_until<=?').run(now);
     }).immediate();
   }
-  return { db, replay, insert, get, nextDestination, claim, complete, maintain, prune, close() { if (db.open) db.close(); if (lock.open) lock.close(); } };
+  return { db, isBusy, replay, insert, get, nextDestination, claim, complete, maintain, prune, close() { if (db.open) db.close(); if (lock.open) lock.close(); } };
 }

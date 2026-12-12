@@ -108,7 +108,7 @@ node dist/src/cli.js inspect msg_REPLACE_WITH_ID --config /etc/ringlet/config.ya
 | POST 401 | 原始令牌是否与来源哈希对应，是否误用哈希作为 Bearer |
 | POST 422/no_route | 来源、type、severity、tags 与 metadata 严格类型匹配 |
 | POST 429 | 使用 Retry-After，同键重放不消耗额度 |
-| POST 503 | 队列容量、磁盘/权限、服务是否正在退出；使用同键重试 |
+| POST 503 | 检查队列容量、SQLite 写锁争用、磁盘空间、目录权限和服务退出状态。使用原键和原内容退避重试 |
 | accepted 但没收到 | accepted 仅表示供应商确认，检查供应商/手机；当前无异步回执 |
 | destination_changed | 目标删除、options 或 identity_version 改变；不能靠改路由重建旧任务 |
 | credential_unavailable | 密钥文件读取/格式或 JSON schema 不满足；原始异常不会写日志 |

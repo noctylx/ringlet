@@ -3,6 +3,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import Database from 'better-sqlite3';
 import { parseConfig } from '../src/config.js';
 import { createHub } from '../src/hub.js';
 import { createApp } from '../src/app.js';
@@ -39,6 +41,69 @@ describe('runtime boundaries', () => {
     const r = await app.inject({ method: 'POST', url: '/v1/messages', headers: { ...headers, 'idempotency-key': 'second' }, payload: event });
     expect(r.statusCode).toBe(429); expect(r.headers['retry-after']).toBeDefined();
     expect(r.body).not.toContain(f.token);
+  });
+  it('allows a same-key retry after SQLite contention even with one token per minute', async () => {
+    const f = fixture();
+    const h = createHub(f.config);
+    cleanup.push(() => h.close());
+    const app = createApp(h);
+    const writer = new Database(f.config.storage.path);
+    h.store.db.pragma('busy_timeout = 1');
+    const post = (key: string) => app.inject({
+      method: 'POST', url: '/v1/messages', payload: event,
+      headers: { authorization: `Bearer ${f.token}`, 'idempotency-key': key },
+    });
+    try {
+      writer.exec('BEGIN IMMEDIATE');
+      const blocked = await post('busy');
+      expect(blocked.statusCode).toBe(503);
+      expect(blocked.json().error.code).toBe('queue_unavailable');
+      expect(writer.prepare('SELECT count(*) AS n FROM messages').get()).toEqual({ n: 0 });
+      writer.exec('ROLLBACK');
+      const retry = await post('busy');
+      expect(retry.statusCode).toBe(202);
+      expect((await post('busy')).json()).toMatchObject({ id: retry.json().id, duplicate: true });
+      expect((await post('different')).statusCode).toBe(429);
+      expect((await app.inject('/health/ready')).statusCode).toBe(200);
+      expect(writer.prepare('SELECT count(*) AS n FROM deliveries').get()).toEqual({ n: 1 });
+    } finally {
+      writer.close();
+      await app.close();
+    }
+  });
+  it('continues scanning after a transient busy error before claiming work', async () => {
+    const f = fixture();
+    const h = createHub(f.config, { send: async () => ({ kind: 'accepted' }) });
+    cleanup.push(() => h.close());
+    const { id } = h.submit('app', 'waiting', event);
+    h.store.db.pragma('busy_timeout = 1');
+    const writer = new Database(f.config.storage.path);
+    try {
+      writer.exec('BEGIN IMMEDIATE');
+      await h.tick();
+      expect(h.get('app', id)?.deliveries[0]).toMatchObject({ status: 'pending', attempts: 0 });
+    } finally {
+      writer.close();
+    }
+    await h.tick();
+    expect(h.get('app', id)?.deliveries[0]).toMatchObject({ status: 'accepted', attempts: 1 });
+  });
+  it('wakes an idle scheduler to report a non-recoverable submission error', async () => {
+    const f = fixture();
+    const h = createHub(f.config);
+    cleanup.push(() => h.close());
+    let failure: Error | undefined;
+    const running = h.run().catch(error => { failure = error; });
+    try {
+      h.store.db.pragma('query_only = ON');
+      expect(() => h.submit('app', 'read-only', event)).toThrow('queue_unavailable');
+      expect(h.ready()).toBe(false);
+      await nextTurn();
+      expect(failure?.message).toBe('scheduler_unavailable');
+    } finally {
+      h.stop();
+      await running;
+    }
   });
   it('permanently fails a removed destination rather than leaving the queue blocked', async () => {
     const f = fixture(); let h = createHub(f.config); const { id } = h.submit('app', 'removed', event); h.close();

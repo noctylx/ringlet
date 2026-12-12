@@ -19,6 +19,8 @@
 
 接收用 BEGIN IMMEDIATE 复查幂等和队列容量，然后写消息、全部目标和幂等记录。任一步失败回滚；不能部分接受。事务中不联网、不读取凭据、不 await。
 
+连接仍打开且事务已结束时，接收阶段的 `SQLITE_BUSY` 及其扩展码按临时争用处理。服务返回 `503 queue_unavailable`，退还本次已扣的来源配额。发送端应使用原键和原内容退避重试。维护或领取遇到同类争用时，调度器等待下次唤醒。其他存储异常会让服务停止领取并收尾退出。
+
 领取仅限 pending/retrying、next_attempt_at 已到且 deadline 未到的任务；按 next_attempt_at/created_at/id 排序。调度器提供有槽位的目标。领取时增加尝试次数、设租约并插入 started attempt，提交后执行网络。
 
 完成匹配 ID + sending + lease_token，旧租约写回无效。accepted 保存时间；永久错误/预算耗尽为 failed；可重试且下次时间早于期限为 retrying，否则 expired。完成 attempt 与任务状态在同一事务内。

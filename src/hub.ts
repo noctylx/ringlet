@@ -34,12 +34,16 @@ export function createHub(config: Config, options: { now?: () => number; random?
     const source = config.sources[sourceId]; if (!source) throw new HubError('unauthorized', 401);
     if (!/^[\x21-\x7e]{1,128}$/.test(key)) throw new HubError('invalid_request', 400);
     const message = normalize(input); const hash = contentHash(message);
+    let charged: { tokens: number } | undefined;
     try {
       const old = store.replay(sourceId, key, hash); if (old) return old;
       if (message.expires_in_seconds > source.max_expires_in_seconds) throw new HubError('invalid_message', 400);
       const clock = now(); const rate = rates.get(sourceId) ?? { tokens: source.rate_limit_per_minute, at: clock };
       rate.tokens = Math.min(source.rate_limit_per_minute, rate.tokens + Math.max(0, clock - rate.at) / 60000 * source.rate_limit_per_minute); rate.at = clock;
-      rates.set(sourceId, rate); if (rate.tokens < 1) throw new HubError('rate_limited', 429, { retryAfterSeconds: Math.max(1, Math.ceil((1 - rate.tokens) * 60 / source.rate_limit_per_minute)) }); rate.tokens--;
+      rates.set(sourceId, rate);
+      if (rate.tokens < 1) throw new HubError('rate_limited', 429, { retryAfterSeconds: Math.max(1, Math.ceil((1 - rate.tokens) * 60 / source.rate_limit_per_minute)) });
+      rate.tokens--;
+      charged = rate;
       const result = store.insert(sourceId, key, hash, message, clock, (messageId) => {
         const targets = new Map<string, Record<string, any>>();
         for (const r of config.routes) {
@@ -53,13 +57,23 @@ export function createHub(config: Config, options: { now?: () => number; random?
       });
       wake?.();
       return result;
-    } catch (error) { if (error instanceof HubError) throw error; healthy = false; throw new HubError('queue_unavailable', 503); }
+    } catch (error) {
+      if (error instanceof HubError) throw error;
+      if (store.isBusy(error)) {
+        if (charged) charged.tokens++;
+      } else {
+        healthy = false;
+        wake?.();
+      }
+      throw new HubError('queue_unavailable', 503);
+    }
   }
   async function schedule(continuous: boolean) {
     if (ticking || closed || stopping) return;
     ticking = true;
     const jobs = new Map<string, Promise<void>>();
     const active = new Map<string, number>();
+    let maintenanceAt = 0;
 
     function nextDestination(clock: number) {
       if (jobs.size >= config.delivery.concurrency) return;
@@ -70,17 +84,8 @@ export function createHub(config: Config, options: { now?: () => number; random?
       return store.nextDestination(clock, busy);
     }
 
-    async function deliver(task: Task) {
-      let result: SendResult;
-      try { result = await send(task); }
-      catch { result = { kind: 'retryable', code: 'adapter_error' }; }
-      store.complete(task.id, task.lease_token!, result, now());
-    }
-
-    try {
-      let maintenanceAt = 0;
-      let claimed = 0;
-      while (!closed && !stopping && healthy) {
+    function poll(): { task?: Task; delay: number } {
+      try {
         if (performance.now() >= maintenanceAt) {
           store.maintain(now(), new Set(jobs.keys()));
           store.prune(now(), config.storage.history_retention_days * 86400000);
@@ -89,14 +94,34 @@ export function createHub(config: Config, options: { now?: () => number; random?
         }
         const clock = now();
         const next = nextDestination(clock);
-        if (!next || next.due > clock) {
+        const untilScan = Math.max(1, Math.ceil(maintenanceAt - performance.now()));
+        if (!next) return { delay: untilScan };
+        if (next.due > clock) return { delay: Math.min(untilScan, next.due - clock) };
+        const task = store.claim(clock, [next.destination_id], config.delivery.lease_seconds * 1000);
+        return { task, delay: untilScan };
+      } catch (error) {
+        // A rolled-back claim has made no external request. Result writes are handled separately.
+        if (!store.isBusy(error)) throw error;
+        return { delay: 1000 };
+      }
+    }
+
+    async function deliver(task: Task) {
+      let result: SendResult;
+      try { result = await send(task); }
+      catch { result = { kind: 'retryable', code: 'adapter_error' }; }
+      store.complete(task.id, task.lease_token!, result, now());
+    }
+
+    try {
+      let claimed = 0;
+      while (!closed && !stopping && healthy) {
+        const { task, delay } = poll();
+        if (!task) {
           if (!continuous && jobs.size === 0) break;
-          const untilScan = maintenanceAt - performance.now();
-          await waitForWork(Math.max(1, next ? Math.min(untilScan, next.due - clock) : untilScan));
+          await waitForWork(delay);
           continue;
         }
-        const task = store.claim(clock, [next.destination_id], config.delivery.lease_seconds * 1000);
-        if (!task) continue;
         const destination = task.destination_id;
         active.set(destination, (active.get(destination) ?? 0) + 1);
         const job = deliver(task).catch(() => { healthy = false; }).finally(() => {
