@@ -67,14 +67,17 @@ export function parseConfig(raw: any, base = process.cwd()): Config {
   keys(raw, ['server','storage','delivery','sources','destinations','providers','routes']);
   const c: Config = {
     server: { host: '127.0.0.1', port: 8787, body_limit_bytes: 65536, ...raw.server },
-    storage: { path: './data/notify.sqlite', history_retention_days: 7, idempotency_retention_days: 30, max_pending_deliveries: 10000, ...raw.storage },
+    storage: { path: './data/notify.sqlite', history_retention_days: 7, idempotency_retention_days: 30, max_pending_deliveries: 10000, max_recorded_messages: 10000, ...raw.storage },
     delivery: { concurrency: 4, per_destination_concurrency: 1, request_timeout_seconds: 10, lease_seconds: 30, max_attempts: 10, retry_delays_seconds: [5,15,30,60,120,300,600,900], ...raw.delivery },
     sources: structuredClone(raw.sources ?? {}), destinations: structuredClone(raw.destinations ?? {}), providers: structuredClone(raw.providers ?? {}), routes: structuredClone(raw.routes ?? []),
   };
-  keys(c.server, ['host','port','body_limit_bytes']); keys(c.storage, ['path','history_retention_days','idempotency_retention_days','max_pending_deliveries']); keys(c.delivery, ['concurrency','per_destination_concurrency','request_timeout_seconds','lease_seconds','max_attempts','retry_delays_seconds']);
+  keys(c.server, ['host','port','body_limit_bytes']);
+  keys(c.storage, ['path','history_retention_days','idempotency_retention_days','max_pending_deliveries','max_recorded_messages']);
+  keys(c.delivery, ['concurrency','per_destination_concurrency','request_timeout_seconds','lease_seconds','max_attempts','retry_delays_seconds']);
   assert(typeof c.server.host === 'string' && c.server.host.length > 0); integer(c.server.port, 1, 65535); integer(c.server.body_limit_bytes, 1024, 65536);
   assert(typeof c.storage.path === 'string'); c.storage.path = resolve(base, c.storage.path);
   integer(c.storage.history_retention_days, 1); integer(c.storage.idempotency_retention_days, c.storage.history_retention_days); integer(c.storage.max_pending_deliveries, 1);
+  integer(c.storage.max_recorded_messages, 1);
   for (const k of ['concurrency','per_destination_concurrency','request_timeout_seconds','lease_seconds','max_attempts'] as const) integer(c.delivery[k], 1, k.includes('concurrency') ? 256 : 86400);
   assert(c.delivery.per_destination_concurrency <= c.delivery.concurrency); assert(c.delivery.lease_seconds > c.delivery.request_timeout_seconds); assert(Array.isArray(c.delivery.retry_delays_seconds) && c.delivery.retry_delays_seconds.length > 0); c.delivery.retry_delays_seconds.forEach(x => integer(x, 1, 86400));
   for (const [id,p] of Object.entries(c.providers)) { assert(!isBuiltIn(id)); checkProvider(p); }
@@ -110,13 +113,17 @@ export function parseConfig(raw: any, base = process.cwd()): Config {
   assert(new Set(Object.values(c.sources).map(s => s.token_hash)).size === Object.keys(c.sources).length, 'duplicate_source_token');
   assert(Array.isArray(c.routes)); const ids = new Set();
   for (const r of c.routes) {
-    keys(r, ['id','match','send_to','presentation']); assert(typeof r.id === 'string' && !ids.has(r.id)); ids.add(r.id);
+    keys(r, ['id','match','send_to','presentation','record_only']); assert(typeof r.id === 'string' && !ids.has(r.id)); ids.add(r.id);
     keys(r.match, ['source','type','severity','tags_all','metadata']);
     if (r.match.source) assert(c.sources[r.match.source], 'unknown_source');
     if (r.match.type) assert(typeof r.match.type === 'string');
     if (r.match.severity) assert(['info','warning','error','critical'].includes(r.match.severity));
     if (r.match.tags_all) assert(Array.isArray(r.match.tags_all) && r.match.tags_all.every(x => typeof x === 'string'));
     if (r.match.metadata) { assert(Object.keys(r.match.metadata).every(k => /^[a-z][a-z0-9_.-]{0,63}$/.test(k) && !['constructor','prototype','__proto__'].includes(k))); assert(Object.values(r.match.metadata).every(v => v === null || ['string','number','boolean'].includes(typeof v))); }
+    if (Object.hasOwn(r, 'record_only')) {
+      assert(r.record_only === true && !Object.hasOwn(r, 'send_to') && !Object.hasOwn(r, 'presentation'), 'invalid_record_only_route');
+      continue;
+    }
     if (r.presentation) { keys(r.presentation, ['group']); assert(typeof r.presentation.group === 'string'); }
     assert(Array.isArray(r.send_to) && r.send_to.length > 0);
     for (const target of r.send_to) {

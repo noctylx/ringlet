@@ -20,12 +20,12 @@ export function buildOpenApi() {
   const authError = error('Missing or invalid source token.',{'WWW-Authenticate':{schema:{type:'string',const:'Bearer realm="ringlet"'}}});
   return {
     openapi:'3.1.0',
-    info:{title:'Ringlet HTTP API',version:'1.0.0',description:'Protocol v1. Durable notification intake and source-scoped status queries. Provider acceptance does not imply device delivery. Semantic message validation applies in addition to JSON Schema; see docs/message-format.md.'},
+    info:{title:'Ringlet HTTP API',version:'1.1.0',description:'Protocol v1. Durable notification intake and source-scoped status queries. Recorded messages are stored locally with zero deliveries. Provider acceptance does not imply device delivery. Semantic message validation applies in addition to JSON Schema; see docs/message-format.md.'},
     servers:[{url:'http://127.0.0.1:8787'}],
     security:[{SourceToken:[]}],
     paths:{
       '/v1/messages':{post:{operationId:'submitMessage',summary:'Atomically accept and route a notification',parameters:[{name:'Idempotency-Key',in:'header',required:true,description:'Stable event identifier scoped to the authenticated source. Reuse unchanged on transport/429/503 retries. No spaces.',schema:{type:'string',minLength:1,maxLength:128,pattern:'^[!-~]+$'}}],requestBody:{required:true,content:{'application/json':{schema:ref('MessageInput')}}},responses:{
-        '202':response('New message durably queued.','Submission',{Location:{schema:{type:'string'}}}),
+        '202':response('New message durably queued for delivery or recorded locally by an explicit record-only rule.','Submission',{Location:{schema:{type:'string'}}}),
         '200':response('Same key and canonical content; original message replayed.','Submission',{Location:{schema:{type:'string'}}}),
         '400':error('Invalid JSON, idempotency key, message schema or semantic bounds.'),'401':authError,
         '409':error('Same source and idempotency key with different canonical content.'),

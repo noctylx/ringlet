@@ -107,3 +107,11 @@ CREATE TABLE admin_actions (
     created_at INTEGER NOT NULL
 );
 `;
+
+export const migrations = [migration, `
+-- Version 2. Existing messages have at least one delivery.
+ALTER TABLE messages ADD COLUMN record_only INTEGER NOT NULL DEFAULT 0
+    CHECK (record_only IN (0, 1) AND (record_only = 0 OR terminal_at IS NOT NULL));
+CREATE INDEX messages_recorded ON messages(terminal_at) WHERE record_only = 1;
+CREATE INDEX messages_created ON messages(created_at, id);
+`];

@@ -13,14 +13,21 @@ export interface HttpProvider {
   response: { accepted: { http_status: number[]; json_equals?: Condition[] }; permanent_errors?: Condition[]; retryable_errors?: Condition[]; provider_message_id_path?: string[] };
 }
 export interface Condition { path: string[]; value: Json; code?: string }
+type Route = {
+  id: string;
+  match: { source?: string; type?: string; severity?: string; tags_all?: string[]; metadata?: Record<string, Json> };
+} & (
+  | { record_only: true; send_to?: never; presentation?: never }
+  | { record_only?: never; send_to: string[]; presentation?: Record<string, Json> }
+);
 export interface Config {
   server: { host: string; port: number; body_limit_bytes: number };
-  storage: { path: string; history_retention_days: number; idempotency_retention_days: number; max_pending_deliveries: number };
+  storage: { path: string; history_retention_days: number; idempotency_retention_days: number; max_pending_deliveries: number; max_recorded_messages: number };
   delivery: { concurrency: number; per_destination_concurrency: number; request_timeout_seconds: number; lease_seconds: number; max_attempts: number; retry_delays_seconds: number[] };
   sources: Record<string, { token_hash_file: string; token_hash: string; allowed_destinations: string[]; max_expires_in_seconds: number; rate_limit_per_minute: number }>;
   destinations: Record<string, { provider: string; identity_version: string; credential_file?: string; options: Record<string, any> }>;
   providers: Record<string, HttpProvider>;
-  routes: Array<{ id: string; match: { source?: string; type?: string; severity?: string; tags_all?: string[]; metadata?: Record<string, Json> }; send_to: string[]; presentation?: Record<string, Json> }>;
+  routes: Route[];
 }
 export interface Prepared {
   destination_id: string; provider: string; destination_fingerprint: string;

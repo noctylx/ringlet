@@ -7,7 +7,7 @@ import { readToken, submitMessage, testNotification } from './client.js';
 import { createHub } from './hub.js';
 import { createApp } from './app.js';
 import { initConfig } from './init.js';
-import { listMessages } from './history.js';
+import { inspectMessage, listMessages, stats } from './history.js';
 import { explainRoutes } from './routing.js';
 import { normalize } from './message.js';
 import { HubError } from './types.js';
@@ -20,6 +20,7 @@ async function main() {
     severity: { type: 'string' }, tag: { type: 'string', multiple: true },
     'webhook-url': { type: 'string' }, port: { type: 'string' },
     template: { type: 'string' }, provider: { type: 'string' }, 'credential-file': { type: 'string' },
+    'record-only': { type: 'boolean' },
     source: { type: 'string' }, destination: { type: 'string' }, status: { type: 'string' },
     'delivery-status': { type: 'string' }, since: { type: 'string' }, until: { type: 'string' }, limit: { type: 'string' },
   } });
@@ -27,6 +28,7 @@ async function main() {
   if (values.help) {
     process.stdout.write([
       'ringlet init [--template agent|generic] [--source ID] [--provider webhook|bark|serverchan|feishu-bot|lark-bot] [--webhook-url URL | --credential-file PATH] [--config config.local.yaml] [--port 8787]',
+      'ringlet init --record-only [--source ID] [--template generic|agent] [--config config.local.yaml] [--port 8787]',
       'ringlet serve --config config.yaml',
       'ringlet config check --config config.yaml',
       'ringlet route explain --file message.json [--source ID] [--config config.yaml]',
@@ -48,7 +50,7 @@ async function main() {
     }
   }
   if (command === 'init') {
-    checkArguments(['webhook-url', 'port', 'template', 'provider', 'credential-file', 'source']);
+    checkArguments(['webhook-url', 'port', 'template', 'provider', 'credential-file', 'source', 'record-only']);
     print(initConfig(configFile, values['webhook-url'], Number(values.port ?? '8787'), values));
     return;
   }
@@ -56,7 +58,7 @@ async function main() {
     checkArguments(['token-file', 'type', 'key']);
     const result = await testNotification(loadConfig(configFile), { ...values, config: configFile });
     print(result);
-    if (result.status !== 'accepted') process.exitCode = 1;
+    if (result.status !== 'accepted' && result.status !== 'recorded') process.exitCode = 1;
     return;
   }
   if (command === 'send') {
@@ -105,11 +107,9 @@ async function main() {
     try {
       const result = db.transaction(() => {
         if (command === 'list') return listMessages(db, values);
-        if (command === 'stats') return { messages: db.prepare('SELECT count(*) count FROM messages').get(), deliveries: db.prepare('SELECT status,count(*) count FROM deliveries GROUP BY status').all() };
+        if (command === 'stats') return stats(db);
         if (!argument) throw new HubError('message_id_required');
-        const message = db.prepare('SELECT id,source_id,created_at,expires_at,terminal_at FROM messages WHERE id=?').get(argument);
-        if (!message) throw new HubError('not_found', 404);
-        return { message, deliveries: db.prepare('SELECT id,destination_id,provider,status,attempt_count,deadline_at,next_attempt_at,last_error_code FROM deliveries WHERE message_id=?').all(argument), attempts: db.prepare('SELECT a.delivery_id,a.attempt_no,a.outcome,a.safe_error_code,a.http_status,a.started_at,a.finished_at FROM attempts a JOIN deliveries d ON d.id=a.delivery_id WHERE d.message_id=? ORDER BY a.started_at,a.attempt_no').all(argument) };
+        return inspectMessage(db, argument);
       })();
       print(result);
     } finally { db.close(); }

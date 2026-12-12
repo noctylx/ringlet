@@ -70,7 +70,19 @@ Content-Type: application/json
 }
 ```
 
-已存在同来源、同键且内容相同：返回 `200 OK`，`duplicate: true`，其余显示原消息当前结果。同键内容不同返回 `409 idempotency_conflict`。
+只命中[仅记录规则](configuration.md#仅记录与异常推送)的消息同样返回 `202` 和 `Location`，直接进入 `recorded` 终态。
+
+```json
+{
+  "id": "msg_00000000-0000-4000-8000-000000000005",
+  "status": "recorded",
+  "duplicate": false,
+  "destinations": [],
+  "expires_at": "2030-01-02T12:30:00Z"
+}
+```
+
+同来源、同键且内容相同返回 `200 OK`，`duplicate: true`，其余显示原消息当前结果。同键内容不同返回 `409 idempotency_conflict`。
 
 内容哈希由稳定序列化的全部规范化客户端字段计算，包括 metadata 和 extensions：固定协议默认值显式化、标签去重排序、对象键递归排序、时间规范到 UTC 毫秒，正文和数组顺序保留。不加入服务端生成 ID、接收时间、路由快照；客户端未提供的 occurred_at 不用当前时间补入哈希。已有幂等记录必须先识别，不能因当前规则改变而重建目标；扩展字段内容变化也会造成 409。
 
@@ -108,7 +120,9 @@ Content-Type: application/json
 }
 ```
 
-来源可见接收端别名和安全摘要，不返回原始供应商响应、凭据、含凭据的 URL 或回执查询密钥。详细尝试历史与全局统计通过本机 inspect/stats CLI 提供；人工重试尚未实现。
+只有 `recorded` 消息的 `destinations` 和 `deliveries` 数组为空。它没有出站请求，`expires_at` 延续统一的消息期限字段，历史清理由服务端保留期决定。
+
+来源可见接收端别名和安全摘要，不返回原始供应商响应、凭据、含凭据的 URL 或回执查询密钥。历史查询、详细尝试记录与全局统计通过本机 list、inspect 和 stats CLI 提供。
 
 每路 deadline_at 表示当前任务的投递期限，初始等于消息 expires_at；后续管理员延期功能可使两者不同，当前版本尚未实现。attempts 为累计次数，不因人工新轮次清零。回执查询不改变 accepted；未来可以附加独立的 receipt 状态与安全摘要（当前无回执查询），不声明设备展示或已读。
 
@@ -132,7 +146,7 @@ Content-Type: application/json
 | 410 | `message_pruned` | 幂等记录仍在，消息正文已清理 |
 | 413 | `payload_too_large` | 请求字节数超限 |
 | 415 | `unsupported_media_type` | 必须 JSON |
-| 422 | `no_route` | 没有目标可用 |
+| 422 | `no_route` | 没有命中推送或仅记录规则 |
 | 422 | `unsupported_content` | 目标无法预处理这条消息，全部目标均未入队 |
 | 429 | `rate_limited` | 来源限流，带 Retry-After |
 | 503 | `queue_unavailable` | 容量不足或数据库不可写，未接收 |
@@ -150,6 +164,6 @@ Content-Type: application/json
 
 扩展字段内放任意通道参数不会触发执行。严重程度只表达业务含义，不自动启用高音量、穿透静音或发送抢占；这些能力由服务端规则与接收端配置决定。
 
-当前聚合状态为 pending/sending/retrying/accepted/partial/failed/expired；partial 表示全部任务已终结，但仅部分目标 accepted。错误响应包含安全 code 与 request_id；410 额外含 error.message_id。
+当前聚合状态为 pending/sending/retrying/accepted/partial/failed/expired/recorded。partial 表示全部任务已终结，但仅部分目标 accepted。错误响应包含安全 code 与 request_id，410 额外含 error.message_id。
 
 来源提交配额采用连续补充的 token bucket，容量等于 rate_limit_per_minute；429 的 Retry-After 为至少一个额度可用所需秒数，向上取整。已存在的相同幂等重放不消耗配额；GET 不受此提交配额限制。

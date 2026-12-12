@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { prepareDelivery } from './providers.js';
-import { HubError, type Config, type Message } from './types.js';
+import { HubError, type Config, type Message, type Task } from './types.js';
 
 type Rule = Config['routes'][number];
 
 function resolveRoutes(config: Config, source: string, message: Message) {
   const targets = new Map<string, Rule[]>();
+  let record = false;
   const rules = config.routes.map(rule => {
     const match = rule.match;
     const checks: Record<string, boolean> = {};
@@ -15,7 +16,8 @@ function resolveRoutes(config: Config, source: string, message: Message) {
     if (match.tags_all) checks.tags_all = match.tags_all.every(tag => message.tags.includes(tag));
     if (match.metadata) checks.metadata = Object.entries(match.metadata).every(([key, value]) => message.metadata[key] === value);
     const matched = Object.values(checks).every(Boolean);
-    if (matched) {
+    if (matched && rule.record_only) record = true;
+    if (matched && !rule.record_only) {
       for (const id of new Set(rule.send_to)) {
         if (!config.sources[source].allowed_destinations.includes(id)) continue;
         const contributors = targets.get(id) ?? [];
@@ -23,17 +25,18 @@ function resolveRoutes(config: Config, source: string, message: Message) {
         targets.set(id, contributors);
       }
     }
-    return { id: rule.id, matched, checks };
+    return { id: rule.id, matched, checks, ...(rule.record_only ? { record_only: true } : {}) };
   });
   let error: HubError | undefined;
-  if (!targets.size) error = new HubError('no_route', 422);
+  if (!targets.size && !record) error = new HubError('no_route', 422);
   if (targets.size > 32) error = new HubError('unsupported_content', 422, { reason: 'more_than_32_destinations' });
-  return { rules, targets, error };
+  return { rules, targets, error, recordOnly: record && targets.size === 0 };
 }
 
-export function prepareRoutes(config: Config, source: string, message: Message, messageId: string) {
-  const { targets, error } = resolveRoutes(config, source, message);
+export function prepareRoutes(config: Config, source: string, message: Message, messageId: string): Task[] | 'record_only' {
+  const { targets, error, recordOnly } = resolveRoutes(config, source, message);
   if (error) throw error;
+  if (recordOnly) return 'record_only';
   return [...targets].map(([destination, [first]]) => {
     // Allocate stable IDs before rendering so retries reuse the original payload.
     const id = 'del_' + randomUUID();
@@ -65,7 +68,7 @@ export function explainRoutes(config: Config, source: string, message: Message) 
     }
   });
   return {
-    source, status: error ? 'rejected' : 'matched', rules: plan.rules, destinations,
+    source, status: error ? 'rejected' : 'matched', record_only: plan.recordOnly, rules: plan.rules, destinations,
     ...(error ? { error: { code: error.code, reason: plan.error?.details.reason } } : {}),
   };
 }

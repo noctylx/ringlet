@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import packageInfo from '#package.json' with { type: 'json' };
-import { migration } from './migration.js';
-import { HubError, type Config, type Message, type Prepared, type SendResult, type Task } from './types.js';
+import { migrations } from './migration.js';
+import { HubError, type Config, type Message, type SendResult, type Task } from './types.js';
 import { sha256, stable } from './message.js';
 import { messageStatus } from './history.js';
 const terminal = ['accepted','failed','expired'];
@@ -18,8 +18,20 @@ export function createStore(config: Config, random: () => number = Math.random) 
   const db: Database.Database = new Database(config.storage.path);
   db.pragma('journal_mode = WAL'); db.pragma('synchronous = FULL'); db.pragma('foreign_keys = ON'); db.pragma('busy_timeout = 250');
   const version = db.pragma('user_version', { simple: true }) as number;
-  if (version === 0) db.transaction(() => { db.exec(migration); db.prepare('INSERT INTO schema_migrations VALUES (1, ?)').run(Date.now()); db.pragma('user_version = 1'); }).immediate();
-  else if (version !== 1) { db.close(); lock.close(); throw new Error('unsupported_database_version'); }
+  try {
+    if (version < 0 || version > migrations.length) throw new HubError('unsupported_database_version');
+    if (version < migrations.length) db.transaction(() => {
+      for (let index = version; index < migrations.length; index++) {
+        db.exec(migrations[index]);
+        db.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, Date.now());
+      }
+      db.pragma(`user_version = ${migrations.length}`);
+    }).immediate();
+  } catch (error) {
+    db.close();
+    lock.close();
+    throw error;
+  }
   function isBusy(error: unknown) {
     return error instanceof Database.SqliteError && /^SQLITE_BUSY(?:_|$)/.test(error.code)
       && db.open && !db.inTransaction;
@@ -34,16 +46,26 @@ export function createStore(config: Config, random: () => number = Math.random) 
     if (!db.prepare('SELECT 1 FROM messages WHERE id=?').get(old.message_id)) throw new HubError('message_pruned', 410, { messageId: old.message_id });
     return { id: old.message_id as string, duplicate: true };
   }
-  function insert(source: string, key: string, hash: string, message: Message, now: number, plan: (messageId: string) => Array<Prepared & { id: string }>) {
+  function insert(source: string, key: string, hash: string, message: Message, now: number, plan: (messageId: string) => Task[] | 'record_only') {
     return db.transaction(() => {
       const previous = replay(source, key, hash); if (previous) return previous;
-      const id = 'msg_' + randomUUID(); const tasks = plan(id);
-      if (tasks.length === 0) throw new HubError('no_route', 422);
-      const pending = (db.prepare("SELECT count(*) n FROM deliveries WHERE status IN ('pending','retrying','sending')").get() as any).n;
-      if (pending + tasks.length > config.storage.max_pending_deliveries) throw new HubError('queue_unavailable', 503);
+      const id = 'msg_' + randomUUID();
+      const result = plan(id);
+      const recorded = result === 'record_only';
+      const tasks = recorded ? [] : result;
+      if (recorded) {
+        const count = db.prepare('SELECT count(*) FROM messages WHERE record_only = 1').pluck().get() as number;
+        if (count >= config.storage.max_recorded_messages) throw new HubError('queue_unavailable', 503);
+      } else {
+        if (!tasks.length) throw new HubError('no_route', 422);
+        const pending = db.prepare("SELECT count(*) FROM deliveries WHERE status IN ('pending','retrying','sending')").pluck().get() as number;
+        if (pending + tasks.length > config.storage.max_pending_deliveries) throw new HubError('queue_unavailable', 503);
+      }
       const deadline = now + message.expires_in_seconds * 1000;
-      db.prepare('INSERT INTO messages (id,source_id,canonical_json,content_hash,route_revision,created_at,expires_at) VALUES (?,?,?,?,?,?,?)').run(id, source, stable(message), hash, sha256(stable(config.routes)), now, deadline);
+      db.prepare(`INSERT INTO messages (id,source_id,canonical_json,content_hash,route_revision,created_at,expires_at,terminal_at,record_only)
+        VALUES (?,?,?,?,?,?,?,?,?)`).run(id, source, stable(message), hash, sha256(stable(config.routes)), now, deadline, recorded ? now : null, Number(recorded));
       db.prepare('INSERT INTO idempotency VALUES (?,?,?,?,?,?)').run(source, sha256(key), id, hash, now, now + config.storage.idempotency_retention_days * 86400000);
+      if (recorded) return { id, duplicate: false };
       const statement = db.prepare(`INSERT INTO deliveries (id,message_id,destination_id,provider,prepared_build_version,destination_fingerprint,payload_version,prepared_json,transport_json,retry_policy_json,max_attempts,created_at,deadline_at,next_attempt_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
       for (const t of tasks) statement.run(t.id, id, t.destination_id, t.provider, packageInfo.version, t.destination_fingerprint, 1, JSON.stringify(t.prepared), JSON.stringify(t.transport), JSON.stringify(t.retry_policy), t.retry_policy.max_attempts, now, deadline, now);
       return { id, duplicate: false };
@@ -53,7 +75,7 @@ export function createStore(config: Config, random: () => number = Math.random) 
     const m = db.prepare('SELECT * FROM messages WHERE id=? AND source_id=?').get(id, source) as any;
     if (!m) return undefined;
     const rows = db.prepare('SELECT * FROM deliveries WHERE message_id=? ORDER BY destination_id').all(id) as any[];
-    const status = messageStatus(rows);
+    const status = messageStatus(rows, m.record_only);
     return { id, status, created_at: new Date(m.created_at).toISOString(), expires_at: new Date(m.expires_at).toISOString(), deliveries: rows.map(d => ({ id: d.id as string, destination: d.destination_id as string, status: d.status as string, attempts: d.attempt_count as number, deadline_at: new Date(d.deadline_at).toISOString(), ...(d.next_attempt_at && ['pending','retrying'].includes(d.status) ? { next_attempt_at: new Date(d.next_attempt_at).toISOString() } : {}), ...(d.accepted_at !== null ? { accepted_at: new Date(d.accepted_at).toISOString() } : {}), ...(d.last_error_code ? { last_error: { code: d.last_error_code } } : {}) })) };
   }
   function nextDestination(now: number, busy: string[]) {

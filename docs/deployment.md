@@ -96,19 +96,20 @@ notify.example.com {
 
 ```bash
 node dist/src/cli.js stats --config /etc/ringlet/config.yaml
+node dist/src/cli.js list --since 1h --delivery-status failed --config /etc/ringlet/config.yaml
 node dist/src/cli.js inspect msg_REPLACE_WITH_ID --config /etc/ringlet/config.yaml
 ```
 
-这两个命令只读本地库，不显示正文和凭据。stats 给出消息数及每种投递状态的计数，inspect 给出目标和 attempts 安全摘要；没有外部指标端点或自动告警。
+这些命令只读本地库。`stats` 给出消息总数、非零的仅记录消息数和各投递状态的计数。`list` 返回可供 `inspect` 查询的 ID，`inspect` 给出聚合状态、目标和尝试摘要。更多筛选见[运行说明](design/operations.md#查找历史通知)。
 
 | 现象 | 检查方向 |
 |---|---|
 | 启动 instance_locked | 同库已有服务，检查 systemd/手工进程；禁止删除正在使用的 .lock 文件 |
 | config check 失败 | YAML 类型、引用、文件权限、哈希格式、目标授权、provider schema |
 | POST 401 | 原始令牌是否与来源哈希对应，是否误用哈希作为 Bearer |
-| POST 422/no_route | 来源、type、severity、tags 与 metadata 严格类型匹配 |
+| POST 422/no_route | 用 `route explain` 检查来源、type、severity、tags 与 metadata 匹配 |
 | POST 429 | 使用 Retry-After，同键重放不消耗额度 |
-| POST 503 | 检查队列容量、SQLite 写锁争用、磁盘空间、目录权限和服务退出状态。使用原键和原内容退避重试 |
+| POST 503 | 检查队列或仅记录历史容量、SQLite 写锁争用、磁盘空间、目录权限和服务退出状态。使用原键和原内容退避重试 |
 | accepted 但没收到 | accepted 仅表示供应商确认，检查供应商/手机；当前无异步回执 |
 | destination_changed | 目标删除、options 或 identity_version 改变；不能靠改路由重建旧任务 |
 | credential_unavailable | 密钥文件读取/格式或 JSON schema 不满足；原始异常不会写日志 |
@@ -118,13 +119,13 @@ health/live 只说明进程活着；ready 检查数据库、调度和停机状�
 
 ## 备份、升级与回滚
 
-当前数据库 user_version=1，程序只接受当前版本或空新库。不能用其他应用的数据文件替代 Ringlet 数据库。
+v0.2 开发版的 `serve` 在首次启动时将 Ringlet v1 数据库自动升级到 `user_version=2`，为历史查询添加索引并为仅记录消息添加标记。升级在一个事务内完成，失败会回滚。已有消息、幂等键和投递快照原样保留。`list`、`inspect` 和 `stats` 也可以只读查询升级前的 v1 数据库。
 
 简单可靠的备份流程：停止服务并确认退出，复制 SQLite 文件及仍存在的 `-wal`/`-shm` 到同一个受限备份目录；服务停止且无其他写者时，将这一组文件视作一个备份快照。也可使用 SQLite 原生 backup API/`.backup` 创建一致在线快照，不要在服务运行时只复制主 sqlite 文件。备份含消息正文与任务协议，应按敏感运行数据保护。
 
 升级前保存代码版本、配置/凭据和数据库快照。先安装依赖、运行检查及构建；停止旧进程，再替换代码/配置后启动。SIGTERM 最多等待 20 秒，systemd TimeoutStopSec 为 30 秒；超时/强杀后的在途任务以租约恢复。不要使用多个调度实例共享队列。
 
-回滚时停服务，再按同一时间点恢复代码、配置和数据库；恢复更早的数据库会丢失新消息并可能重复已发通知，必须先确认待处理任务。当前尚无跨数据库版本迁移、人工重试或自动回滚工具。
+v0.1 程序会拒绝打开 v2 数据库。回滚时停服务，再按同一时间点恢复代码、配置和数据库。恢复更早的数据库会丢失新消息并可能重复已发通知，必须先确认待处理任务。
 
 ## 占用测量
 

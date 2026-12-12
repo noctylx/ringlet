@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Ringlet v1 response contracts",
   "definitions": {
-    "MessageState": {"type":"string","enum":["pending","sending","retrying","accepted","partial","failed","expired"]},
+    "MessageState": {"type":"string","enum":["pending","sending","retrying","accepted","partial","failed","expired","recorded"]},
     "DeliveryState": {"type":"string","enum":["pending","sending","retrying","accepted","failed","expired"]},
     "Submission": {
       "type":"object","additionalProperties":false,
@@ -10,10 +10,13 @@
       "properties": {
         "id":{"type":"string","pattern":"^msg_[a-f0-9-]+$"},
         "duplicate":{"type":"boolean"},
-        "status":{"type":"string","enum":["queued","pending","sending","retrying","accepted","partial","failed","expired"]},
-        "destinations":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string"}},
+        "status":{"anyOf":[{"const":"queued"},{"$ref":"#/definitions/MessageState"}]},
+        "destinations":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string"}},
         "expires_at":{"type":"string","format":"date-time"}
-      }
+      },
+      "if":{"properties":{"status":{"const":"recorded"}}},
+      "then":{"properties":{"destinations":{"type":"array","maxItems":0}}},
+      "else":{"properties":{"destinations":{"type":"array","minItems":1}}}
     },
     "Delivery": {
       "type":"object","additionalProperties":false,
@@ -37,8 +40,11 @@
         "status":{"$ref":"#/definitions/MessageState"},
         "created_at":{"type":"string","format":"date-time"},
         "expires_at":{"type":"string","format":"date-time"},
-        "deliveries":{"type":"array","minItems":1,"maxItems":32,"items":{"$ref":"#/definitions/Delivery"}}
-      }
+        "deliveries":{"type":"array","maxItems":32,"items":{"$ref":"#/definitions/Delivery"}}
+      },
+      "if":{"properties":{"status":{"const":"recorded"}}},
+      "then":{"properties":{"deliveries":{"type":"array","maxItems":0}}},
+      "else":{"properties":{"deliveries":{"type":"array","minItems":1}}}
     },
     "Error": {
       "type":"object","additionalProperties":false,"required":["error","request_id"],

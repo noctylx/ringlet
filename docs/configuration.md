@@ -26,6 +26,7 @@ ringlet serve
 | --- | --- |
 | `--template agent` | 默认生成 `agent_runner`，匹配 `agent.run.completed`、`agent.run.failed` 和 `agent.notification` |
 | `--template generic` | 默认生成 `app`，允许该来源的全部合法事件类型发往选定目标 |
+| `--record-only` | 仅本机留档，默认使用 `generic` 模板，可配合 `--template agent`。与通道、地址和凭据参数互斥 |
 | `--source ID` | 为模板指定来源名，适用于两种模板 |
 | `--provider webhook` | 默认使用本机 `local-hook`，可指定 `--webhook-url`，默认地址为 `http://127.0.0.1:8788/notify` |
 | `--provider bark` 或 `serverchan` | 用 `--credential-file` 指向已有的纯文本设备密钥或 SendKey |
@@ -46,6 +47,7 @@ ringlet serve
 | `storage.history_retention_days` | `7` | 从消息全部目标终结起保留历史的天数，最少 1 天 |
 | `storage.idempotency_retention_days` | `30` | 从首次接收起保留幂等记录，不能小于历史天数 |
 | `storage.max_pending_deliveries` | `10000` | pending/sending/retrying 总容量，按投递任务计数 |
+| `storage.max_recorded_messages` | `10000` | 仅记录消息的独立历史容量，最少 1 条。达到上限时新留档返回 `503 queue_unavailable`，历史清理后释放名额 |
 | `delivery.concurrency` | `4` | 全局并发，1–256 |
 | `delivery.per_destination_concurrency` | `1` | 同一目标并发，不能大于全局并发 |
 | `delivery.request_timeout_seconds` | `10` | 一次 HTTP 请求的总超时，含响应读取 |
@@ -108,11 +110,31 @@ routes:
       group: Agent 执行异常
 ```
 
-每条规则必须有唯一 id、match 对象和非空 send_to。所有已写匹配项为 AND，未写的项不限制；当前没有 OR、通配符或 severity 范围匹配。tags_all 要求所有标签存在；metadata 按字面键名与严格标量类型比较，null 不等于缺失。
+每条规则必须有唯一 id、match 对象，并选择非空 `send_to` 或 `record_only: true`。所有已写匹配项为 AND，未写的项不限制。tags_all 要求所有标签存在，metadata 按字面键名与严格标量类型比较，null 不等于缺失。
 
 规则按配置顺序扫描，命中目标取并集；同一目标仅创建一个投递，首个命中规则的 presentation 生效。presentation 目前仅 group，供 Bark 使用。单消息最多 32 个目标；超限返回 422，全部不入队。
 
-启动时检查静态授权：省略 source 的规则必须对所有来源都合法。来源只能提交业务字段，不能在消息中指定 destinations 或覆盖路由。无匹配目标返回 422/no_route。
+启动时检查静态授权，省略 source 的规则必须对所有来源都合法。来源只能提交业务字段，不能在消息中指定 destinations 或覆盖路由。没有命中任何规则时返回 `422 no_route`。
+
+## 仅记录与异常推送
+
+执行 `ringlet init --record-only --source nas` 可生成只收集历史的配置。启动后执行 `ringlet test`，结果应为 `recorded`。用 `ringlet list --source nas --status recorded` 查看。仅记录的来源允许 `allowed_destinations: []`，目标表可为空。
+
+需要提醒异常时，先配置目标并在对应来源的 `allowed_destinations` 中授权。下面的规则适用于已授权 `device` 的 `agent_runner`。
+
+```yaml
+routes:
+  - id: collect
+    match: { source: agent_runner }
+    record_only: true
+  - id: alert
+    match: { source: agent_runner, severity: error }
+    send_to: [device]
+```
+
+仅记录规则必须显式写 `true`，禁止同时填写 `send_to` 或 `presentation`。只有留档规则命中时，服务保存消息与幂等记录，立即进入 `recorded` 终态，投递和尝试数都为零。历史保留从接收时刻起算，消息期限不影响历史查询。来源配额和幂等保留期照常生效。
+
+如果同时命中推送规则，服务保存一份消息并向所有命中目标投递，使用普通投递状态。推送目标无法预处理或队列已满时，整个提交失败。修改规则后以旧键重放仍返回原结果。
 
 ## providers：额外 HTTP 协议
 

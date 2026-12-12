@@ -29,7 +29,8 @@ export function createApp(hub: Hub) {
       const source = (request as any).sourceId as string;
       const result = hub.submit(source, key, request.body); const state = hub.get(source, result.id)!;
       reply.status(result.duplicate ? 200 : 202).header('Location', '/v1/messages/' + result.id);
-      return { ...result, status: result.duplicate ? state.status : 'queued', destinations: state.deliveries.map(d => d.destination), expires_at: state.expires_at };
+      const status = result.duplicate || state.status === 'recorded' ? state.status : 'queued';
+      return { ...result, status, destinations: state.deliveries.map(d => d.destination), expires_at: state.expires_at };
     });
     api.get<{ Params: { id: string } }>('/v1/messages/:id', async request => {
       const result = hub.get((request as any).sourceId, request.params.id);

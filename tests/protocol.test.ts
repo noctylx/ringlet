@@ -13,10 +13,11 @@ import { buildOpenApi } from '../scripts/openapi.mjs';
 
 const closes: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); });
-function fixture() {
+function fixture(recordOnly = false) {
   const dir = mkdtempSync(join(tmpdir(),'ringlet-protocol-')); closes.push(() => rmSync(dir,{recursive:true,force:true}));
   const token = ['protocol','test','source'].join('-'); writeFileSync(join(dir,'hash'),createHash('sha256').update(token).digest('hex'));
-  const config = parseConfig({storage:{path:'./queue.sqlite'},sources:{app:{token_hash_file:'./hash',allowed_destinations:['hook'],rate_limit_per_minute:1}},destinations:{hook:{provider:'webhook',identity_version:'1',options:{url:'https://example.com/hook'}}},routes:[{id:'all',match:{source:'app'},send_to:['hook']}]},dir);
+  const action = recordOnly ? { record_only: true } : { send_to: ['hook'] };
+  const config = parseConfig({storage:{path:'./queue.sqlite'},sources:{app:{token_hash_file:'./hash',allowed_destinations:['hook'],rate_limit_per_minute:1}},destinations:{hook:{provider:'webhook',identity_version:'1',options:{url:'https://example.com/hook'}}},routes:[{id:'all',match:{source:'app'},...action}]},dir);
   let now=1000; const hub=createHub(config,{now:()=>now}); closes.push(()=>hub.close()); const app=createApp(hub); closes.push(()=>app.close());
   return {hub,app,token,headers:{authorization:`Bearer ${token}`,'idempotency-key':'example-event'}, advance(ms:number){now+=ms;}};
 }
@@ -25,6 +26,39 @@ const ajv=new Ajv({strict:false}); (addFormats as any)(ajv); ajv.addSchema(respo
 function conforms(name:string,value:unknown) { const validate=ajv.compile({$ref:`responses#/definitions/${name}`}); expect(validate(value),JSON.stringify(validate.errors)).toBe(true); }
 
 describe('HTTP v1 wire contract',()=>{
+  it('only permits empty targets for recorded messages and preserves replay, quota, conflict and pruning semantics', async () => {
+    const { app, hub, headers, advance } = fixture(true);
+    const request = { method: 'POST' as const, url: '/v1/messages', headers, payload: event };
+    const first = await app.inject(request);
+    expect(first.statusCode).toBe(202);
+    const { id } = first.json();
+    expect(first.json()).toMatchObject({ duplicate: false, status: 'recorded', destinations: [] });
+    conforms('Submission', first.json());
+    const replay = await app.inject(request);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual({ ...first.json(), duplicate: true });
+    conforms('Submission', replay.json());
+    const query = await app.inject({ method: 'GET', url: `/v1/messages/${id}`, headers });
+    expect(query.json()).toMatchObject({ id, status: 'recorded', deliveries: [] });
+    conforms('MessageStatus', query.json());
+    const submission = ajv.compile({ $ref: 'responses#/definitions/Submission' });
+    const status = ajv.compile({ $ref: 'responses#/definitions/MessageStatus' });
+    expect(submission({ ...first.json(), status: 'queued' })).toBe(false);
+    expect(submission({ ...first.json(), destinations: ['hook'] })).toBe(false);
+    expect(status({ ...query.json(), status: 'accepted' })).toBe(false);
+    expect((await app.inject({ ...request, headers: { ...headers, 'idempotency-key': 'another' } })).statusCode).toBe(429);
+    expect((await app.inject({ ...request, payload: { ...event, body: 'changed' } })).statusCode).toBe(409);
+    advance(8 * 86400000);
+    await hub.tick();
+    const pruned = await app.inject(request);
+    expect(pruned.statusCode).toBe(410);
+    expect(pruned.json().error.message_id).toBe(id);
+    advance(23 * 86400000);
+    await hub.tick();
+    const renewed = await app.inject(request);
+    expect(renewed.statusCode).toBe(202);
+    expect(renewed.json().id).not.toBe(id);
+  });
   it('uses server generated request IDs, no-store and one error envelope for all errors',async()=>{
     const {app,headers,token}=fixture();
     const requests=[

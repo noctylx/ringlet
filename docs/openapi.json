@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ringlet HTTP API",
-    "version": "1.0.0",
-    "description": "Protocol v1. Durable notification intake and source-scoped status queries. Provider acceptance does not imply device delivery. Semantic message validation applies in addition to JSON Schema; see docs/message-format.md."
+    "version": "1.1.0",
+    "description": "Protocol v1. Durable notification intake and source-scoped status queries. Recorded messages are stored locally with zero deliveries. Provider acceptance does not imply device delivery. Semantic message validation applies in addition to JSON Schema; see docs/message-format.md."
   },
   "servers": [
     {
@@ -76,7 +76,7 @@
             }
           },
           "202": {
-            "description": "New message durably queued.",
+            "description": "New message durably queued for delivery or recorded locally by an explicit record-only rule.",
             "headers": {
               "X-Request-ID": {
                 "description": "Server-generated tracing ID; client supplied values are ignored.",
@@ -759,7 +759,8 @@
           "accepted",
           "partial",
           "failed",
-          "expired"
+          "expired",
+          "recorded"
         ]
       },
       "DeliveryState": {
@@ -792,21 +793,17 @@
             "type": "boolean"
           },
           "status": {
-            "type": "string",
-            "enum": [
-              "queued",
-              "pending",
-              "sending",
-              "retrying",
-              "accepted",
-              "partial",
-              "failed",
-              "expired"
+            "anyOf": [
+              {
+                "const": "queued"
+              },
+              {
+                "$ref": "#/components/schemas/MessageState"
+              }
             ]
           },
           "destinations": {
             "type": "array",
-            "minItems": 1,
             "maxItems": 32,
             "uniqueItems": true,
             "items": {
@@ -816,6 +813,29 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          }
+        },
+        "if": {
+          "properties": {
+            "status": {
+              "const": "recorded"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "destinations": {
+              "type": "array",
+              "maxItems": 0
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "destinations": {
+              "type": "array",
+              "minItems": 1
+            }
           }
         }
       },
@@ -899,10 +919,32 @@
           },
           "deliveries": {
             "type": "array",
-            "minItems": 1,
             "maxItems": 32,
             "items": {
               "$ref": "#/components/schemas/Delivery"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "status": {
+              "const": "recorded"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "deliveries": {
+              "type": "array",
+              "maxItems": 0
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "deliveries": {
+              "type": "array",
+              "minItems": 1
             }
           }
         }

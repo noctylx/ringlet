@@ -54,7 +54,9 @@ GET 的 404 同时表示不存在、已清理或不属于当前来源，不用�
 
 ## 状态解释
 
-首次 POST status=queued 仅表示事务接收；GET 返回实际聚合状态。仍有任务活动时，聚合优先级为 retrying → sending → pending。全部终结后：全 accepted 为 accepted，部分 accepted 为 partial，没有 accepted 且有 failed 为 failed，其余为 expired。每目标没有 partial/queued 状态。
+首次 POST 有投递任务时返回 `queued`，GET 返回实际聚合状态。仍有任务活动时，聚合优先级为 retrying → sending → pending。全部终结后，全 accepted 为 accepted，部分 accepted 为 partial，没有 accepted 且有 failed 为 failed，其余为 expired。
+
+启用[仅记录规则](configuration.md#仅记录与异常推送)前，确认客户端能处理 `recorded` 和空数组。只命中该规则的消息在首次 POST、重放和 GET 时均为 `recorded`。它只在本机留档，提交者无需轮询投递。`recorded`、`partial` 和 `queued` 都只用于消息级状态。
 
 accepted 仅代表供应商确认；Server酱为异步入队，当前未查询微信回执。delivery failed/expired 是已接收后的通道结果，不应通过换幂等键自动补发；当前没有管理员重试接口。
 

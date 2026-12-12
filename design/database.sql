@@ -13,8 +13,12 @@ CREATE TABLE messages (
     route_revision TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
-    terminal_at INTEGER
+    terminal_at INTEGER,
+    record_only INTEGER NOT NULL DEFAULT 0
+        CHECK (record_only IN (0, 1) AND (record_only = 0 OR terminal_at IS NOT NULL))
 );
+CREATE INDEX messages_recorded ON messages(terminal_at) WHERE record_only = 1;
+CREATE INDEX messages_created ON messages(created_at, id);
 CREATE INDEX messages_source_created ON messages(source_id, created_at, id);
 CREATE INDEX messages_terminal ON messages(terminal_at) WHERE terminal_at IS NOT NULL;
 -- No FK: retains idempotency tombstones after history pruning.

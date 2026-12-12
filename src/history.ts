@@ -3,15 +3,42 @@ import { isTimestamp } from './message.js';
 import { HubError } from './types.js';
 
 const deliveryStates = ['pending', 'sending', 'retrying', 'accepted', 'failed', 'expired'];
-const messageStates = [...deliveryStates, 'partial'];
+const messageStates = [...deliveryStates, 'partial', 'recorded'];
 
-export function messageStatus(rows: { status: string }[]) {
+export function messageStatus(rows: { status: string }[], recorded: number) {
+  if (recorded) return 'recorded';
   const states = new Set(rows.map(row => row.status));
   if (states.has('retrying')) return 'retrying';
   if (states.has('sending')) return 'sending';
   if (states.has('pending')) return 'pending';
   if (states.has('accepted')) return states.size === 1 ? 'accepted' : 'partial';
   return states.has('failed') ? 'failed' : 'expired';
+}
+
+// Local queries may run against a v1 file before the first upgraded server start.
+function recordingColumn(db: Database.Database) {
+  return db.pragma('user_version', { simple: true }) === 1 ? '0' : 'record_only';
+}
+
+export function stats(db: Database.Database) {
+  const count = db.prepare('SELECT count(*) FROM messages').pluck().get();
+  const recorded = db.prepare(`SELECT count(*) FROM messages WHERE ${recordingColumn(db)} = 1`).pluck().get();
+  return {
+    messages: { count, ...(recorded ? { recorded } : {}) },
+    deliveries: db.prepare('SELECT status, count(*) count FROM deliveries GROUP BY status').all(),
+  };
+}
+
+export function inspectMessage(db: Database.Database, id: string) {
+  const row = db.prepare(`SELECT id,source_id,created_at,expires_at,terminal_at,${recordingColumn(db)} AS record_only
+    FROM messages WHERE id=?`).get(id) as { record_only: number } | undefined;
+  if (!row) throw new HubError('not_found', 404);
+  const { record_only, ...message } = row;
+  const deliveries = db.prepare(`SELECT id,destination_id,provider,status,attempt_count,deadline_at,next_attempt_at,last_error_code
+    FROM deliveries WHERE message_id=? ORDER BY destination_id`).all(id) as { status: string }[];
+  const attempts = db.prepare(`SELECT a.delivery_id,a.attempt_no,a.outcome,a.safe_error_code,a.http_status,a.started_at,a.finished_at
+    FROM attempts a JOIN deliveries d ON d.id=a.delivery_id WHERE d.message_id=? ORDER BY a.started_at,a.attempt_no`).all(id);
+  return { message: { ...message, status: messageStatus(deliveries, record_only) }, deliveries, attempts };
 }
 
 interface ListOptions {
@@ -59,6 +86,8 @@ export function listMessages(db: Database.Database, options: ListOptions) {
   filter("json_extract(canonical_json, '$.type') = ?", type);
   filter('created_at >= ?', since);
   filter('created_at < ?', until);
+  const recording = recordingColumn(db);
+  if (status === 'recorded') filters.push(`${recording} = 1`);
   if (destination !== undefined || deliveryStatus !== undefined) {
     const conditions = ['message_id = messages.id'];
     if (destination !== undefined) { conditions.push('destination_id = ?'); params.push(destination); }
@@ -67,8 +96,8 @@ export function listMessages(db: Database.Database, options: ListOptions) {
   }
   // Aggregated state needs every target, including those outside the delivery filter.
   if (!status) params.push(Number(limit));
-  const query = db.prepare<unknown[], { id: string; source: string; type: string; created_at: number }>(`
-    SELECT id, source_id AS source, json_extract(canonical_json, '$.type') AS type, created_at
+  const query = db.prepare<unknown[], { id: string; source: string; type: string; created_at: number; record_only: number }>(`
+    SELECT id, source_id AS source, json_extract(canonical_json, '$.type') AS type, created_at, ${recording} AS record_only
     FROM messages ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''}
     ORDER BY created_at DESC, id DESC ${status ? '' : 'LIMIT ?'}
   `);
@@ -77,9 +106,9 @@ export function listMessages(db: Database.Database, options: ListOptions) {
     FROM deliveries WHERE message_id = ? ORDER BY destination_id
   `);
   const messages = [];
-  for (const row of query.iterate(...params)) {
+  for (const { record_only, ...row } of query.iterate(...params)) {
     const rows = targets.all(row.id);
-    const state = messageStatus(rows);
+    const state = messageStatus(rows, record_only);
     if (status && status !== state) continue;
     const deliveries = rows.map(({ destination, status, last_error_code }) =>
       ({ destination, status, ...(last_error_code ? { last_error_code } : {}) }));

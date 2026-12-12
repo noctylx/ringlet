@@ -4,6 +4,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import Database from 'better-sqlite3';
+import { migration } from '../src/migration.js';
+import { inspectMessage, listMessages, stats } from '../src/history.js';
+import { contentHash, normalize, sha256, stable } from '../src/message.js';
 import { parseConfig } from '../src/config.js';
 import { createHub } from '../src/hub.js';
 import type { Task, SendResult } from '../src/types.js';
@@ -37,6 +41,108 @@ function hub(config: ReturnType<typeof parseConfig>, now: () => number = () => 1
 afterEach(() => { open.splice(0).forEach(h => h.close()); temp.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })); });
 
 describe('durable submission and HTTP', () => {
+  it('rejects ambiguous or implicit recording rules', () => {
+    const f = fixture();
+    for (const action of [
+      {}, { send_to: [] }, { record_only: 'true' }, { record_only: false }, { record_only: null },
+      { record_only: true, send_to: [] }, { record_only: true, send_to: ['one'] },
+      { record_only: true, presentation: { group: 'unused' } },
+    ]) {
+      expect(() => parseConfig({ ...f.raw, routes: [{ id: 'bad', match: {}, ...action }] }, f.dir)).toThrow();
+    }
+  });
+
+  it('bounds recorded history independently, replays across rule changes and sends mixed matches once', async () => {
+    const f = fixture(1);
+    const raw = {
+      ...f.raw, storage: { ...f.raw.storage, max_recorded_messages: 1 },
+      routes: [
+        { id: 'history', match: { type: event.type }, record_only: true },
+        { id: 'alert', match: { severity: 'error' }, send_to: ['one'] },
+      ],
+    };
+    let now = 1000;
+    const send = vi.fn(async (): Promise<SendResult> => ({ kind: 'accepted' }));
+    const info = { ...event, severity: 'info' };
+    const config = parseConfig(raw, f.dir);
+    let h = hub(config, () => now, send);
+    expect(() => h.submit('agent_runner', 'unmatched', { ...info, type: 'unmatched' })).toThrow('no_route');
+    const alert = h.submit('agent_runner', 'alert', event);
+    const first = h.submit('agent_runner', 'history', info);
+    expect(h.get('agent_runner', first.id)).toMatchObject({ status: 'recorded', deliveries: [] });
+    expect(h.get('other', first.id)).toBeUndefined();
+    expect(h.store.db.prepare('SELECT terminal_at FROM messages WHERE id=?').get(first.id)).toEqual({ terminal_at: now });
+    expect(() => h.submit('agent_runner', 'full', info)).toThrow('queue_unavailable');
+    expect(h.store.db.prepare('SELECT count(*) AS n FROM idempotency').get()).toEqual({ n: 2 });
+    await h.tick();
+    expect(h.get('agent_runner', alert.id)?.status).toBe('accepted');
+    expect(send).toHaveBeenCalledTimes(1);
+    h.close();
+    h = hub(f.config, () => now, send);
+    expect(h.submit('agent_runner', 'history', info)).toEqual({ ...first, duplicate: true });
+    now += 86400000;
+    await h.tick();
+    expect(h.get('agent_runner', first.id)?.status).toBe('recorded');
+    expect(send).toHaveBeenCalledTimes(1);
+    h.close();
+    h = hub(config, () => now, send);
+    now += 7 * 86400000;
+    await h.tick();
+    expect(h.submit('agent_runner', 'full', info).duplicate).toBe(false);
+    await h.tick();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('upgrades a populated v1 queue without rebuilding old deliveries or idempotency keys', async () => {
+    const f = fixture();
+    const db = new Database(f.config.storage.path);
+    const message = normalize(event);
+    const hash = contentHash(message);
+    const original = 'msg_00000000-0000-4000-8000-000000000001';
+    try {
+      db.exec(migration);
+      db.exec('INSERT INTO schema_migrations VALUES (1, 1000); PRAGMA user_version = 1');
+      db.prepare('INSERT INTO messages (id,source_id,canonical_json,content_hash,route_revision,created_at,expires_at) VALUES (?,?,?,?,?,?,?)')
+        .run(original, 'agent_runner', stable(message), hash, 'v1', 1000, 61000);
+      db.prepare('INSERT INTO idempotency VALUES (?,?,?,?,?,?)').run('agent_runner', sha256('old'), original, hash, 1000, 86400000);
+      db.prepare(`INSERT INTO deliveries (id,message_id,destination_id,provider,prepared_build_version,destination_fingerprint,
+        payload_version,prepared_json,transport_json,retry_policy_json,created_at,deadline_at,next_attempt_at)
+        VALUES ('del_old',?,'one','webhook','0.1.0','old',1,'{"original":true}','{"timeout_ms":1000}',
+        '{"retry_delays_seconds":[5]}',1000,61000,1000)`).run(original);
+      expect(inspectMessage(db, original).message.status).toBe('pending');
+      expect(listMessages(db, {}).messages).toMatchObject([{ id: original, status: 'pending' }]);
+      expect(stats(db).messages).toEqual({ count: 1 });
+      expect(db.pragma('user_version', { simple: true })).toBe(1);
+    } finally { db.close(); }
+    const send = vi.fn(async (_task: Task): Promise<SendResult> => ({ kind: 'accepted' }));
+    const config = parseConfig({ ...f.raw, routes: [{ id: 'new', match: {}, record_only: true }] }, f.dir);
+    const h = hub(config, () => 2000, send);
+    expect(h.store.db.pragma('user_version', { simple: true })).toBe(2);
+    expect(h.submit('agent_runner', 'old', event)).toEqual({ id: original, duplicate: true });
+    const fresh = h.submit('agent_runner', 'fresh', event);
+    await h.tick();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({ id: 'del_old', prepared: { original: true } });
+    expect(h.get('agent_runner', original)?.status).toBe('accepted');
+    expect(h.get('agent_runner', fresh.id)?.status).toBe('recorded');
+  });
+
+  it('rolls back an interrupted upgrade and releases the instance lock for a retry', () => {
+    const { config } = fixture();
+    const db = new Database(config.storage.path);
+    try {
+      db.exec(migration);
+      db.exec(`INSERT INTO schema_migrations VALUES (1, 1000);
+        PRAGMA user_version = 1;
+        CREATE TRIGGER fail_upgrade BEFORE INSERT ON schema_migrations BEGIN SELECT RAISE(ABORT, 'interrupted'); END;`);
+      expect(() => hub(config)).toThrow('interrupted');
+      expect(db.pragma('user_version', { simple: true })).toBe(1);
+      expect(db.prepare("SELECT name FROM pragma_table_info('messages') WHERE name='record_only'").get()).toBeUndefined();
+      db.exec('DROP TRIGGER fail_upgrade');
+      const retry = hub(config);
+      expect(retry.store.db.prepare('SELECT version FROM schema_migrations ORDER BY version').pluck().all()).toEqual([1, 2]);
+    } finally { db.close(); }
+  });
   it('authenticates, fans out once under concurrent retries, and rejects changed content', async () => {
     const f = fixture(); const h = hub(f.config); const app = createApp(h);
     const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'event-1' };

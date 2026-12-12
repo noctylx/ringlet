@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.js';
 import { createHub } from '../src/hub.js';
+import { createApp } from '../src/app.js';
 const installedCli = process.env.RINGLET_TEST_CLI;
 const sourceCli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const tsx = createRequire(import.meta.url).resolve('tsx');
@@ -156,6 +157,7 @@ it('validates channel templates and reports safe setup errors without leaving pa
       [['--provider', 'serverchan', '--credential-file', 'missing'], 'credential_unavailable'],
       [['--provider', 'feishu-bot', '--credential-file', 'bad.json'], 'invalid_robot_credentials'],
       [['--provider', 'lark-bot', '--webhook-url', 'https://example.com'], 'invalid_init_arguments'],
+      [['--provider', 'webhook', '--record-only'], 'invalid_init_arguments'],
     ] as const) {
       const result = await run(['init', ...args], dir);
       expect(result.code).toBe(1);
@@ -222,6 +224,39 @@ it('tests a generic source through the running service and reports both accepted
     await new Promise<void>(resolve => receiver.close(() => resolve()));
     rmSync(dir, { recursive: true, force: true });
   }
+}, 20000);
+
+it('collects a notification locally with no outbound requests or delivery attempts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ringlet-record-'));
+  const config = join(dir, 'config.local.yaml');
+  try {
+    const init = await run(['init', '--record-only', '--source', 'nas'], dir);
+    expect(init.code, init.output).toBe(0);
+    expect(loadConfig(config).destinations).toEqual({});
+    const input = { type: 'backup.completed', title: 'private-title', body: 'private-body' };
+    writeFileSync(join(dir, 'event.json'), JSON.stringify(input));
+    const preview = await run(['route', 'explain', '--file', 'event.json'], dir);
+    expect(preview.code, preview.output).toBe(0);
+    expect(JSON.parse(preview.output)).toMatchObject({ record_only: true, destinations: [] });
+    let sent = 0;
+    const hub = createHub(loadConfig(config), { send: async () => { sent++; return { kind: 'accepted' }; } });
+    const app = createApp(hub);
+    try {
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      writeFileSync(config, readFileSync(config, 'utf8').replace('port: 8787', `port: ${new URL(address).port}`));
+      const result = await run(['test', '--type', input.type], dir);
+      expect(result.code, result.output).toBe(0);
+      const { id } = JSON.parse(result.output);
+      await hub.tick();
+      expect(sent).toBe(0);
+      const history = await run(['list', '--status', 'recorded'], dir);
+      expect(JSON.parse(history.output).messages).toEqual([expect.objectContaining({ id, status: 'recorded', deliveries: [] })]);
+      const inspection = await run(['inspect', id], dir);
+      expect(JSON.parse(inspection.output)).toMatchObject({ message: { id, status: 'recorded' }, deliveries: [], attempts: [] });
+      const stats = await run(['stats'], dir);
+      expect(JSON.parse(stats.output)).toEqual({ messages: { count: 1, recorded: 1 }, deliveries: [] });
+    } finally { await app.close(); hub.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 20000);
 
 it('rejects invalid init options and preserves existing config or secrets', async () => {
