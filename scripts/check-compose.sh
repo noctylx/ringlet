@@ -42,3 +42,6 @@ compose rm -s -f ringlet
 compose up --wait --wait-timeout 60
 submit | jq -e --arg id "$id" '.id == $id and .duplicate == true' > /dev/null
 state | jq -e '.status == "accepted"' > /dev/null
+
+# Run the same isolated burst test against the built CLI on each native architecture.
+compose exec -T ringlet node --input-type=module < scripts/check-backlog.mjs

@@ -24,6 +24,7 @@ jobs:
       - run: pnpm test
       - run: pnpm docs:check
       - run: pnpm build
+      - run: node scripts/check-backlog.mjs
       - run: pnpm package:check
   docker:
     runs-on: ${{ matrix.runner }}
