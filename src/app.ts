@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import type { Hub } from './hub.js';
 import { HubError } from './types.js';
+import { registerMetrics } from './metrics.js';
 export function createApp(hub: Hub) {
   const app = Fastify({ logger: false, requestIdHeader: false, genReqId: () => 'req_' + randomUUID(), bodyLimit: hub.config.server.body_limit_bytes, requestTimeout: 15000, connectionTimeout: 10000 });
   app.addHook('onRequest', async (request, reply) => { reply.header('X-Request-ID', request.id).header('Cache-Control', 'no-store'); });
@@ -15,6 +16,7 @@ export function createApp(hub: Hub) {
   });
   app.get('/health/live', async () => ({ status: 'alive' }));
   app.get('/health/ready', async (_request, reply) => reply.status(hub.ready() ? 200 : 503).send({ status: hub.ready() ? 'ready' : 'unavailable' }));
+  registerMetrics(app, hub);
   app.register(async api => {
     api.addHook('onRequest', async request => {
       const auth = request.headers.authorization;

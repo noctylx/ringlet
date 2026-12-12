@@ -43,6 +43,7 @@ ringlet serve
 | `server.host` | `127.0.0.1` | HTTP 监听地址；`0.0.0.0` 监听所有 IPv4 接口 |
 | `server.port` | `8787` | 1–65535 |
 | `server.body_limit_bytes` | `65536` | 1024–65536；限制原始请求字节数 |
+| `server.metrics_token_hash_file` | 关闭 | 指定独立监控令牌的 SHA-256 哈希文件后启用 `GET /metrics` |
 | `storage.path` | `./data/notify.sqlite` | SQLite 文件；数据目录应仅让服务用户访问 |
 | `storage.history_retention_days` | `7` | 从消息全部目标终结起保留历史的天数，最少 1 天 |
 | `storage.idempotency_retention_days` | `30` | 从首次接收起保留幂等记录，不能小于历史天数 |
@@ -56,6 +57,41 @@ ringlet serve
 | `delivery.retry_delays_seconds` | `[5,15,30,60,120,300,600,900]` | 正整数非空数组，依次使用，耗尽后用末项；乘以 0.8–1.2 抖动 |
 
 消息有效期与通道显示历史不同。消息省略期限固定为 1800 秒，不受配置默认值影响。过期后不发起新请求；已发出的请求稍晚确认接受仍记成功。`Retry-After` 与抖动退避取较大值；若下次时间已达期限，直接记 expired。
+
+## 监控采集
+
+在初始化后的配置目录中生成监控令牌与哈希文件。下面的命令使用独占创建，遇到同名文件会停止。
+
+```bash
+node -e '
+const { randomBytes, createHash } = require("node:crypto")
+const { writeFileSync } = require("node:fs")
+const token = randomBytes(32).toString("base64url")
+const options = { flag: "wx", mode: 0o600 }
+writeFileSync("secrets/metrics-token", token + "\n", options)
+writeFileSync("secrets/metrics-token.sha256", createHash("sha256").update(token).digest("hex") + "\n", options)'
+```
+
+将哈希路径加入现有 `server` 配置，运行 `ringlet config check` 后重启服务。监控令牌与每个来源的令牌必须不同。
+
+```yaml
+server:
+  metrics_token_hash_file: ./secrets/metrics-token.sha256
+```
+
+将原始 `metrics-token` 文件交给采集端。下例假设 Prometheus 与 Ringlet 同机，采集端可读取指定文件。
+
+```yaml
+scrape_configs:
+  - job_name: ringlet
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/metrics-token
+    static_configs:
+      - targets: ["127.0.0.1:8787"]
+```
+
+跨主机采集时使用 HTTPS 代理。指标仅含固定名称、尝试结果和数值。管理员可通过本地 `stats` 查询具体失败码。[指标清单](api.md#监控指标)
 
 ## sources：提交者身份
 

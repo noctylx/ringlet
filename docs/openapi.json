@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ringlet HTTP API",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "Protocol v1. Durable notification intake and source-scoped status queries. Recorded messages are stored locally with zero deliveries. Provider acceptance does not imply device delivery. Semantic message validation applies in addition to JSON Schema; see docs/message-format.md."
   },
   "servers": [
@@ -560,6 +560,125 @@
           }
         }
       }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "readMetrics",
+        "summary": "Read optional Prometheus metrics",
+        "security": [
+          {
+            "MetricsToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Queue, attempt and process metrics in Prometheus text format.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid metrics token.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "const": "Bearer realm=\"ringlet\""
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Metrics collection is disabled.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Server-generated tracing ID; client supplied values are ignored.",
+                "schema": {
+                  "type": "string",
+                  "pattern": "^req_[a-f0-9-]+$"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -568,6 +687,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "High entropy source token. Use HTTPS outside loopback."
+      },
+      "MetricsToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Dedicated metrics token configured via server.metrics_token_hash_file."
       }
     },
     "schemas": {

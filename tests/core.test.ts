@@ -269,6 +269,7 @@ describe('manual delivery recovery', () => {
     now += 31000;
     await h.tick();
     expect(h.get('agent_runner', id)?.status).toBe('failed');
+    expect(h.metrics().attempts.unknown).toBe(1);
     const pastId = h.get('agent_runner', expired.id)!.deliveries[0].id;
     h.close();
     const options = { now: () => now, allowUnknown: true };
@@ -277,6 +278,7 @@ describe('manual delivery recovery', () => {
     expect(retryDelivery(config, task.id, 'checked', options)).toMatchObject({ round: 1 });
     const recovered = hub(config, () => now, async () => ({ kind: 'retryable', code: 'request_timeout' }));
     await recovered.tick();
+    expect(recovered.metrics().attempts).toEqual({ unknown: 0, accepted: 0, permanent_failure: 0, retryable: 1 });
     expect(inspectMessage(recovered.store.db, id)).toMatchObject({
       deliveries: [{ status: 'failed', round: 1, round_attempt_count: 1, attempt_count: 2 }],
       attempts: [{ outcome: 'unknown' }, { round: 1, outcome: 'retryable' }],

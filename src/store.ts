@@ -186,11 +186,17 @@ export function createStore(config: Config, random: () => number = Math.random) 
     }).immediate();
   }
   function maintain(now: number, active: Set<string>) {
-    db.transaction(() => {
+    return db.transaction(() => {
       const lost = db.prepare("SELECT * FROM deliveries WHERE status='sending' AND lease_until<=?").all(now) as any[];
-      for (const row of lost) if (!active.has(row.id)) finish(row, { kind: 'retryable', code: 'lease_expired' }, now, true);
+      let recovered = 0;
+      for (const row of lost) {
+        if (active.has(row.id)) continue;
+        finish(row, { kind: 'retryable', code: 'lease_expired' }, now, true);
+        recovered++;
+      }
       db.prepare("UPDATE deliveries SET status='expired',finished_at=?,last_error_code='deadline_exceeded' WHERE status IN ('pending','retrying') AND deadline_at<=?").run(now, now);
       finalize(now);
+      return recovered;
     }).immediate();
   }
   function prune(now: number, retention: number) {

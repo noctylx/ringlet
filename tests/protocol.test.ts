@@ -26,6 +26,70 @@ const ajv=new Ajv({strict:false}); (addFormats as any)(ajv); ajv.addSchema(respo
 function conforms(name:string,value:unknown) { const validate=ajv.compile({$ref:`responses#/definitions/${name}`}); expect(validate(value),JSON.stringify(validate.errors)).toBe(true); }
 
 describe('HTTP v1 wire contract',()=>{
+  it('keeps metrics disabled by default and rejects reuse of a source credential', async () => {
+    const { app, headers } = fixture();
+    const missing = await app.inject({ url: '/metrics', headers });
+    expect(missing.statusCode).toBe(404);
+    conforms('Error', missing.json());
+    const dir = mkdtempSync(join(tmpdir(), 'ringlet-metrics-'));
+    closes.push(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, 'hash'), 'a'.repeat(64));
+    const server = { metrics_token_hash_file: 'hash' };
+    expect(() => parseConfig({ server, sources: { app: { token_hash_file: 'hash', allowed_destinations: [] } } }, dir))
+      .toThrow('duplicate_metrics_token');
+    writeFileSync(join(dir, 'hash'), 'bad');
+    expect(() => parseConfig({ server }, dir)).toThrow('invalid_token_hash');
+  });
+
+  it('serves low-cardinality queue, attempt and process metrics only to the dedicated token', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ringlet-monitor-'));
+    closes.push(() => rmSync(dir, { recursive: true, force: true }));
+    const source = 'private-source';
+    const monitor = 'private-monitor';
+    for (const [file, token] of [['source', source], ['monitor', monitor]]) {
+      writeFileSync(join(dir, file), createHash('sha256').update(token).digest('hex'));
+    }
+    const config = parseConfig({
+      server: { metrics_token_hash_file: 'monitor' },
+      storage: { max_pending_deliveries: 5 },
+      sources: { personal: { token_hash_file: 'source', allowed_destinations: ['inbox'] } },
+      destinations: { inbox: { provider: 'webhook', identity_version: '1', options: { url: 'https://example.com/private' } } },
+      routes: [{ id: 'all', match: {}, send_to: ['inbox'] }],
+    }, dir);
+    let now = 1000;
+    const hub = createHub(config, { now: () => now, send: async () => ({ kind: 'permanent_failure', code: 'private_error' }) });
+    closes.push(() => hub.close());
+    const app = createApp(hub);
+    closes.push(() => app.close());
+    for (const authorization of ['', 'Basic test', `Bearer ${source}`]) {
+      const denied = await app.inject({ url: '/metrics', headers: { authorization } });
+      expect(denied.statusCode).toBe(401);
+      conforms('Error', denied.json());
+    }
+    const headers = { authorization: `bearer ${monitor}` };
+    const { id } = hub.submit('personal', 'private-key', event);
+    expect((await app.inject({ url: `/v1/messages/${id}`, headers })).statusCode).toBe(401);
+    now += 3500;
+    const scrape = () => app.inject({ url: '/metrics', headers });
+    const before = await scrape();
+    expect(before.statusCode).toBe(200);
+    expect(before.headers['content-type']).toContain('text/plain; version=0.0.4');
+    expect(before.headers['cache-control']).toBe('no-store');
+    expect(before.body).toContain('ringlet_queue_capacity 5\n');
+    expect(before.body).toContain('ringlet_queue_ready 1\n');
+    expect(before.body).toContain('ringlet_queue_oldest_due_seconds 3.5\n');
+    await hub.tick();
+    const after = await scrape();
+    expect(after.body).toContain('ringlet_queue_ready 0\n');
+    expect(after.body).toContain('ringlet_delivery_attempts_total{outcome="permanent_failure"} 1\n');
+    expect(after.body).toMatch(/ringlet_event_loop_delay_p99_seconds \d/);
+    expect(after.body).toMatch(/ringlet_process_resident_memory_bytes [1-9]/);
+    expect(after.body).toMatch(/ringlet_process_cpu_seconds_total \d/);
+    expect(after.body).not.toMatch(/private|personal|inbox|msg_|del_|https:|NaN|Example|Body/);
+    expect(after.body.endsWith('\n')).toBe(true);
+    hub.stop();
+    expect((await scrape()).body).toContain('ringlet_ready 0\n');
+  });
   it('only permits empty targets for recorded messages and preserves replay, quota, conflict and pruning semantics', async () => {
     const { app, hub, headers, advance } = fixture(true);
     const request = { method: 'POST' as const, url: '/v1/messages', headers, payload: event };
@@ -112,6 +176,7 @@ describe('HTTP v1 wire contract',()=>{
 it('keeps the standalone OpenAPI artifact reproducible from the runtime message and response schemas',()=>{
   const artifact=JSON.parse(readFileSync(new URL('../docs/openapi.json',import.meta.url),'utf8'));
   expect(artifact).toEqual(buildOpenApi());expect(artifact.openapi).toBe('3.1.0');
-  expect(Object.keys(artifact.paths)).toEqual(['/v1/messages','/v1/messages/{id}','/health/live','/health/ready']);
+  expect(Object.keys(artifact.paths)).toEqual(['/v1/messages','/v1/messages/{id}','/health/live','/health/ready','/metrics']);
+  expect(artifact.paths['/metrics'].get.security).toEqual([{ MetricsToken: [] }]);
   expect(artifact.components.schemas.MessageInput.required).toEqual(['type','title','body']);
 });

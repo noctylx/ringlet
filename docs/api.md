@@ -1,6 +1,6 @@
-# HTTP API v0.1
+# HTTP API
 
-本文描述当前 v0.1 接口。当前能力与后续设计的区别见 [实现状态](implementation.md)。
+本文描述当前源码提供的消息 v1、健康检查和可选指标接口。版本差异见[实现状态](implementation.md)。
 
 字段完整定义以 [消息格式 v1](message-format.md) 和 [JSON Schema](../schemas/message-v1.schema.json) 为准。本页描述提交与查询行为。
 
@@ -12,7 +12,7 @@
 
 所有响应带服务端生成的 `X-Request-ID` 和 `Cache-Control: no-store`；不采信客户端提交的追踪 ID。错误中的 request_id 与响应头一致。
 
-除精简健康检查外，API 要求 `Authorization: Bearer <source-token>`。来源身份从令牌获取，消息体禁止指定 `source` 或接收端凭据。来源只能查看自己的消息，查询其他来源的消息与不存在均返回 404。
+`/v1/messages` 及其子路径要求 `Authorization: Bearer <source-token>`。来源身份从令牌获取，消息体禁止指定 `source` 或接收端凭据。来源只能查看自己的消息，查询其他来源的消息与不存在均返回 404。健康检查公开，`/metrics` 使用独立监控令牌。
 
 默认请求体上限 64 KiB，标题 256 个 Unicode 码点、正文 16,384 个码点、标签最多 16 个、每标签 64 个码点；字节上限与字段上限都要满足。未知字段拒绝，避免拼写错误被静默忽略。供应商进一步限制由渲染层处理。
 
@@ -152,6 +152,20 @@ Content-Type: application/json
 | 503 | `queue_unavailable` | 容量不足或数据库不可写，未接收 |
 
 上游收到 202/200 后无需重复提交；连接超时、429、503 时复用幂等键退避重试，其他 4xx 通常先修正请求。供应商错误不会使已入队请求重新返回提交失败，结果通过状态接口查询。
+
+## 监控指标
+
+`GET /metrics` 默认关闭，返回 `404`。配置 `server.metrics_token_hash_file` 后，采集端使用 `Authorization: Bearer <metrics-token>`。令牌无效或使用普通来源令牌时返回 `401`。成功时返回 Prometheus 文本格式，内容类型为 `text/plain; version=0.0.4`。监控令牌只允许采集指标。[配置与采集](configuration.md#监控采集)
+
+| 指标 | 含义 |
+| --- | --- |
+| `ringlet_ready` | 就绪状态，1 表示可用 |
+| `ringlet_queue_capacity` | 配置的活动投递上限 |
+| `ringlet_queue_active`、`ringlet_queue_ready`、`ringlet_queue_scheduled`、`ringlet_queue_sending`、`ringlet_queue_past_deadline` | 占用、待调度、退避、在途、过期待清理，口径与 [stats](design/operations.md#判断队列是否积压) 一致 |
+| `ringlet_queue_oldest_wait_seconds`、`ringlet_queue_oldest_due_seconds` | 最老待发送任务年龄和最久调度等待时间 |
+| `ringlet_delivery_attempts_total{outcome}` | 本进程已保存的尝试结果计数，标签固定为 `accepted`、`retryable`、`permanent_failure` 和 `unknown`。租约恢复时计入 `unknown`，进程重启后计数从零开始 |
+| `ringlet_event_loop_delay_p99_seconds`、`ringlet_event_loop_delay_max_seconds` | 上一个完整 60 秒窗口的事件循环延迟，采样分辨率为 20 毫秒。首个窗口使用当前样本，尚无样本时为零 |
+| `ringlet_process_resident_memory_bytes`、`ringlet_process_cpu_seconds_total` | 进程当前常驻内存和累计 CPU 时间 |
 
 ## 健康与客户端
 

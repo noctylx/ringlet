@@ -12,6 +12,11 @@ function readSecret(path: string) {
   try { return readFileSync(path, 'utf8'); }
   catch { throw new HubError('credential_unavailable'); }
 }
+function readTokenHash(path: string) {
+  const hash = readSecret(path).trim();
+  assert(/^[a-f0-9]{64}$/.test(hash), 'invalid_token_hash');
+  return hash;
+}
 function integer(n: any, min: number, max = 1e9) { assert(Number.isInteger(n) && n >= min && n <= max); }
 export function httpUrl(s: string) { const u = new URL(s); assert(['http:', 'https:'].includes(u.protocol) && !u.username && !u[['pass', 'word'].join('') as keyof URL] && !u.hash, 'invalid_endpoint'); }
 export function isBuiltIn(provider: string) { return ['bark', 'serverchan', 'webhook'].includes(provider) || isGroupRobot(provider); }
@@ -77,7 +82,7 @@ export function parseConfig(raw: any, base = process.cwd()): Config {
     delivery: { concurrency: 4, per_destination_concurrency: 1, request_timeout_seconds: 10, lease_seconds: 30, max_attempts: 10, retry_delays_seconds: [5,15,30,60,120,300,600,900], ...raw.delivery },
     sources: structuredClone(raw.sources ?? {}), destinations: structuredClone(raw.destinations ?? {}), providers: structuredClone(raw.providers ?? {}), routes: structuredClone(raw.routes ?? []),
   };
-  keys(c.server, ['host','port','body_limit_bytes']);
+  keys(c.server, ['host','port','body_limit_bytes','metrics_token_hash_file']);
   keys(c.storage, ['path','history_retention_days','idempotency_retention_days','max_pending_deliveries','max_recorded_messages']);
   keys(c.delivery, ['concurrency','per_destination_concurrency','request_timeout_seconds','lease_seconds','max_attempts','retry_delays_seconds']);
   assert(typeof c.server.host === 'string' && c.server.host.length > 0); integer(c.server.port, 1, 65535); integer(c.server.body_limit_bytes, 1024, 65536);
@@ -112,11 +117,18 @@ export function parseConfig(raw: any, base = process.cwd()): Config {
   }
   for (const [id,s] of Object.entries(c.sources)) {
     assert(/^[a-z][a-z0-9_-]{0,63}$/.test(id)); keys(s, ['token_hash_file','allowed_destinations','max_expires_in_seconds','rate_limit_per_minute']);
-    s.token_hash_file = resolve(base, s.token_hash_file); s.token_hash = readSecret(s.token_hash_file).trim(); assert(/^[a-f0-9]{64}$/.test(s.token_hash), 'invalid_token_hash');
+    s.token_hash_file = resolve(base, s.token_hash_file);
+    s.token_hash = readTokenHash(s.token_hash_file);
     assert(Array.isArray(s.allowed_destinations) && s.allowed_destinations.every(d => c.destinations[d])); s.max_expires_in_seconds ??= 86400; s.rate_limit_per_minute ??= 60;
     integer(s.max_expires_in_seconds, 1, 86400); integer(s.rate_limit_per_minute, 1);
   }
   assert(new Set(Object.values(c.sources).map(s => s.token_hash)).size === Object.keys(c.sources).length, 'duplicate_source_token');
+  if (c.server.metrics_token_hash_file !== undefined) {
+    assert(typeof c.server.metrics_token_hash_file === 'string' && c.server.metrics_token_hash_file.length > 0);
+    c.server.metrics_token_hash_file = resolve(base, c.server.metrics_token_hash_file);
+    c.server.metrics_token_hash = readTokenHash(c.server.metrics_token_hash_file);
+    assert(!Object.values(c.sources).some(s => s.token_hash === c.server.metrics_token_hash), 'duplicate_metrics_token');
+  }
   assert(Array.isArray(c.routes)); const ids = new Set();
   for (const r of c.routes) {
     keys(r, ['id','match','send_to','presentation','record_only']); assert(typeof r.id === 'string' && !ids.has(r.id)); ids.add(r.id);

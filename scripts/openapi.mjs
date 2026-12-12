@@ -20,7 +20,7 @@ export function buildOpenApi() {
   const authError = error('Missing or invalid source token.',{'WWW-Authenticate':{schema:{type:'string',const:'Bearer realm="ringlet"'}}});
   return {
     openapi:'3.1.0',
-    info:{title:'Ringlet HTTP API',version:'1.1.0',description:'Protocol v1. Durable notification intake and source-scoped status queries. Recorded messages are stored locally with zero deliveries. Provider acceptance does not imply device delivery. Semantic message validation applies in addition to JSON Schema; see docs/message-format.md.'},
+    info:{title:'Ringlet HTTP API',version:'1.2.0',description:'Protocol v1. Durable notification intake and source-scoped status queries. Recorded messages are stored locally with zero deliveries. Provider acceptance does not imply device delivery. Semantic message validation applies in addition to JSON Schema; see docs/message-format.md.'},
     servers:[{url:'http://127.0.0.1:8787'}],
     security:[{SourceToken:[]}],
     paths:{
@@ -38,8 +38,19 @@ export function buildOpenApi() {
       '/v1/messages/{id}':{get:{operationId:'getMessage',summary:'Read status for a message owned by the authenticated source',parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],responses:{'200':response('Per-destination status; no message content or credentials.','MessageStatus'),'401':authError,'404':error('Absent or not owned by this source.'),'503':error('Storage unavailable.')}}},
       '/health/live':{get:{operationId:'liveness',security:[],responses:{'200':response('Process is alive.','Health')}}},
       '/health/ready':{get:{operationId:'readiness',security:[],responses:{'200':response('Database and scheduler ready.','Health'),'503':response('Not ready or stopping.','Health')}}},
+      '/metrics':{get:{
+        operationId:'readMetrics', summary:'Read optional Prometheus metrics', security:[{MetricsToken:[]}],
+        responses:{
+          '200':{description:'Queue, attempt and process metrics in Prometheus text format.',headers,content:{'text/plain':{schema:{type:'string'}}}},
+          '401':error('Missing or invalid metrics token.',{'WWW-Authenticate':{schema:{type:'string',const:'Bearer realm="ringlet"'}}}),
+          '404':error('Metrics collection is disabled.'),'503':error('Storage unavailable.'),
+        },
+      }},
     },
-    components:{securitySchemes:{SourceToken:{type:'http',scheme:'bearer',description:'High entropy source token. Use HTTPS outside loopback.'}},schemas:{
+    components:{securitySchemes:{
+      SourceToken:{type:'http',scheme:'bearer',description:'High entropy source token. Use HTTPS outside loopback.'},
+      MetricsToken:{type:'http',scheme:'bearer',description:'Dedicated metrics token configured via server.metrics_token_hash_file.'},
+    },schemas:{
       MessageInput:rewriteRefs(message,'#/components/schemas/Message_'),
       ...Object.fromEntries(Object.entries(definitions).map(([name,s])=>['Message_'+name,rewriteRefs(s,'#/components/schemas/Message_')])),
       ...Object.fromEntries(Object.entries(responses.definitions).map(([name,s])=>[name,rewriteRefs(s,'#/components/schemas/')])),

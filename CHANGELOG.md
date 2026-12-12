@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 可选的 `GET /metrics` 通过独立令牌提供 Prometheus 队列、尝试结果、事件循环和进程指标。
 - 新增离线 `ringlet retry DELIVERY_ID --reason "修复说明"`。重用原快照，按目标校验身份、授权和期限。`inspect` 显示重试轮次和操作记录。
 - 扩展 `ringlet stats` 的 JSON 输出，增加队列占用、调度等待、退避、在途任务和终态失败原因汇总。
 - 支持 `ringlet init --record-only` 和显式 `record_only: true` 路由，新增 `recorded` 消息状态和独立历史容量。使用严格响应校验的客户端应先更新 schema，再启用仅记录规则。

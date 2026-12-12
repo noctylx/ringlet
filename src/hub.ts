@@ -6,11 +6,13 @@ import { normalize, contentHash, sha256 } from './message.js';
 import { sendDelivery } from './providers.js';
 import { prepareRoutes } from './routing.js';
 import { createStore } from './store.js';
+import { queueStats } from './history.js';
 export function createHub(config: Config, options: { now?: () => number; random?: () => number; send?: (task: Task) => Promise<SendResult> } = {}) {
   const now = options.now ?? Date.now; const store = createStore(config, options.random);
   const send = options.send ?? ((task: Task) => sendDelivery(config, task));
   let ticking = false; let closed = false; let stopping = false; let healthy = true; let lastTick = performance.now();
   const rates = new Map<string, { tokens: number; at: number }>();
+  const attempts = { accepted: 0, retryable: 0, permanent_failure: 0, unknown: 0 };
   let wake: (() => void) | undefined;
 
   // A single waiter avoids accumulating Promise.race listeners on slow requests.
@@ -79,7 +81,7 @@ export function createHub(config: Config, options: { now?: () => number; random?
     function poll(): { task?: Task; delay: number } {
       try {
         if (performance.now() >= maintenanceAt) {
-          store.maintain(now(), new Set(jobs.keys()));
+          attempts.unknown += store.maintain(now(), new Set(jobs.keys()));
           store.prune(now(), config.storage.history_retention_days * 86400000);
           lastTick = performance.now();
           maintenanceAt = lastTick + 1000;
@@ -102,7 +104,7 @@ export function createHub(config: Config, options: { now?: () => number; random?
       let result: SendResult;
       try { result = await send(task); }
       catch { result = { kind: 'retryable', code: 'adapter_error' }; }
-      store.complete(task.id, task.lease_token!, result, now());
+      if (store.complete(task.id, task.lease_token!, result, now())) attempts[result.kind]++;
     }
 
     try {
@@ -136,6 +138,7 @@ export function createHub(config: Config, options: { now?: () => number; random?
     finally { ticking = false; }
   }
   return { config, store, authenticate, submit, get: store.get,
+    metrics() { return { queue: queueStats(store.db, now()), attempts: { ...attempts } }; },
     tick: () => schedule(false),
     run: () => schedule(true),
     ready() { try { store.db.prepare('SELECT 1').get(); return !closed && !stopping && healthy && performance.now() - lastTick < 5000; } catch { return false; } },
