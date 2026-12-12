@@ -30,7 +30,7 @@ export function prepareGroupRobotMessage(message: Message) {
   const body = { msg_type: 'text', content: { text } };
   // Reserve room for signing even if credentials are rotated from unsigned to signed.
   const signedSize = Buffer.byteLength(JSON.stringify({ ...body, timestamp: '0'.repeat(16), sign: '0'.repeat(44) }));
-  if (signedSize > 20_000) throw new HubError('unsupported_content', 422);
+  if (signedSize > 20_000) throw new HubError('unsupported_content', 422, { reason: 'robot_payload_over_20000_bytes' });
   return body;
 }
 

@@ -157,7 +157,7 @@ schema 默认值显式化，tags 排序去重，occurred_at 按同一时间点�
 | severity | 参与服务器规则；铃声级别由配置决定 | 参与服务器规则 | severity |
 | metadata / extensions | 不自动显示 | 不自动显示 | 仅管理员允许的字段可转发 |
 
-服务器不抓取 notification URL 或 Markdown 图片，也不转换 Markdown。当前仅 Server酱标题截断为 32 码点，未输出 delivery warnings；具体能力与长度边界见 [通道参考](providers.md)。
+服务器不抓取 notification URL 或 Markdown 图片，也不转换 Markdown。Server酱标题截断为 32 码点。用 [路由预览](design/operations.md#预览一条消息) 查看截断、字段过滤和超限提示。具体能力与长度边界见 [通道参考](providers.md)。
 
 首版不提供客户端指定 sound、ttl、APNs level、任意 headers、HTML、附件、远程图片或可执行按钮。通道选项留在接收端/路由配置；后续若增加媒体与动作，应通过明确的能力模型扩展。
 

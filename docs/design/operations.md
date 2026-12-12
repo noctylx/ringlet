@@ -15,12 +15,23 @@ serve 在同目录 SQLite 辅助 .lock 文件上持有 OS 独占事务，崩溃�
 | 当前命令 | 行为 |
 |---|---|
 | config check | 读取配置/凭据并检查，不写库或发通知 |
+| route explain | 使用本机配置预览规则、目标合并和通道限制 |
 | serve | 持锁打开数据库并监听 HTTP，调度持久任务 |
 | send | 一次 HTTP 调用，来源认证与幂等 |
 | list | 按来源、类型、时间、目标与状态查询本机历史 |
 | inspect / stats | 只读本地状态与尝试摘要 |
 
-route explain、人工 retry、migrate、backup/restore CLI 均未实现。外部 SQLite 备份流程见部署文档；不能把设计目标当可运行命令。
+人工 retry、migrate、backup/restore CLI 均未实现。外部 SQLite 备份流程见部署文档。
+
+## 预览一条消息
+
+```bash
+ringlet route explain --source agent_runner --file message.json --config config.local.yaml
+```
+
+只有一个来源时可省略 `--source`。预览以当前配置和输入文件模拟**新消息**，读取配置和凭据，跳过队列、配额、幂等重放及网络请求。文件大小、消息格式、来源期限上限、路由条件和目标渲染与实际提交共用校验逻辑。
+
+`rules[].checks` 逐项给出布尔结果。每个目标列出命中的规则 `rules` 和决定展示的首条 `presentation_rule`。`warnings` 提示字段过滤、忽略或截断，`reason` 标识具体预处理失败原因。输出只包含标识和诊断，不含字段值、凭据和渲染结果。无路由或存在无法预处理的目标时，命令输出 `rejected` 和错误码，以 1 退出。正式提交仍会对整条消息执行原子检查。
 
 ## 查找历史通知
 

@@ -1,9 +1,10 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { HubError, type Config, type Task, type SendResult } from './types.js';
 import { normalize, contentHash, sha256 } from './message.js';
-import { prepareDelivery, sendDelivery } from './providers.js';
+import { sendDelivery } from './providers.js';
+import { prepareRoutes } from './routing.js';
 import { createStore } from './store.js';
 export function createHub(config: Config, options: { now?: () => number; random?: () => number; send?: (task: Task) => Promise<SendResult> } = {}) {
   const now = options.now ?? Date.now; const store = createStore(config, options.random);
@@ -44,17 +45,8 @@ export function createHub(config: Config, options: { now?: () => number; random?
       if (rate.tokens < 1) throw new HubError('rate_limited', 429, { retryAfterSeconds: Math.max(1, Math.ceil((1 - rate.tokens) * 60 / source.rate_limit_per_minute)) });
       rate.tokens--;
       charged = rate;
-      const result = store.insert(sourceId, key, hash, message, clock, (messageId) => {
-        const targets = new Map<string, Record<string, any>>();
-        for (const r of config.routes) {
-          const m = r.match;
-          if (m.source && m.source !== sourceId || m.type && m.type !== message.type || m.severity && m.severity !== message.severity || m.tags_all?.some(t => !message.tags.includes(t)) || Object.entries(m.metadata ?? {}).some(([k,v]) => message.metadata[k] !== v)) continue;
-          for (const target of r.send_to) if (source.allowed_destinations.includes(target) && !targets.has(target)) targets.set(target, r.presentation ?? {});
-        }
-        if (targets.size > 32) throw new HubError('unsupported_content', 422);
-        // IDs must be allocated before rendering so providers get stable identifiers.
-        return [...targets].map(([target,presentation]) => { const id = 'del_' + randomUUID(); return { id, ...prepareDelivery(config, target, message, messageId, id, presentation) }; });
-      });
+      const result = store.insert(sourceId, key, hash, message, clock,
+        messageId => prepareRoutes(config, sourceId, message, messageId));
       wake?.();
       return result;
     } catch (error) {

@@ -30,5 +30,5 @@ export interface Prepared {
 export interface Task extends Prepared { id: string; lease_token?: string; attempt_count?: number }
 export type SendResult = { kind: 'accepted'; providerMessageId?: string; httpStatus?: number } | { kind: 'retryable' | 'permanent_failure'; code: string; httpStatus?: number; retryAfterMs?: number };
 export class HubError extends Error {
-  constructor(public code: string, public status = 400, public details: { retryAfterSeconds?: number; messageId?: string } = {}) { super(code); }
+  constructor(public code: string, public status = 400, public details: { retryAfterSeconds?: number; messageId?: string; reason?: string } = {}) { super(code); }
 }

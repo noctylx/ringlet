@@ -4,9 +4,37 @@ import type { Config, Json, Mapping, Message, Prepared, SendResult, Task, Condit
 import { fingerprint, validateSchema } from './config.js';
 import { sha256, stable } from './message.js';
 import { groupRobotSignature, isGroupRobot, parseGroupRobotCredentials, prepareGroupRobotMessage } from './group-robot.js';
-export function prepareDelivery(config: Config, destinationId: string, message: Message, messageId: string, deliveryId: string, presentation: Record<string, Json>): Prepared {
+
+function fieldWarnings(destination: Config['destinations'][string], custom: Config['providers'][string] | undefined,
+    message: Message, presentation: Record<string, Json>, warnings: string[]) {
+  const webhook = destination.provider === 'webhook';
+  const fields = new Set(custom
+    ? [...Object.values(custom.request.body), ...Object.values(custom.request.headers ?? {})].map(mapping => mapping.field)
+    : ['message.title', 'message.body', 'message.url']);
+  if (destination.provider === 'bark') {
+    fields.add('message.subtitle');
+    fields.add('presentation.group');
+  }
+  if (!webhook) {
+    for (const key of ['title', 'body', 'subtitle', 'subject', 'url', 'occurred_at', 'correlation_id'] as const) {
+      if (message[key] !== undefined && !fields.has(`message.${key}`)) warnings.push(`ignored_${key}`);
+    }
+    if (message.tags.length && !fields.has('message.tags')) warnings.push('ignored_tags');
+    if (message.format === 'markdown' && fields.has('message.body') && !fields.has('message.format')) warnings.push('markdown_passthrough');
+  }
+  if (presentation.group && !fields.has('presentation.group')) warnings.push('ignored_group');
+  for (const key of ['metadata', 'extensions'] as const) {
+    const allowed = key === 'metadata' ? destination.options.export?.metadata_keys : destination.options.export?.extension_namespaces;
+    if (Object.keys(message[key]).some(name => webhook ? !allowed?.includes(name) : !fields.has(`message.${key}.${name}`))) {
+      warnings.push(`filtered_${key}`);
+    }
+  }
+}
+
+export function prepareDelivery(config: Config, destinationId: string, message: Message, messageId: string, deliveryId: string, presentation: Record<string, Json>, warnings?: string[]): Prepared {
   const d = config.destinations[destinationId];
   const custom = config.providers[d.provider];
+  if (warnings) fieldWarnings(d, custom, message, presentation, warnings);
   const transport: Record<string, any> = { options: structuredClone(d.options), timeout_ms: config.delivery.request_timeout_seconds * 1000 };
   let prepared: Record<string, any>;
   if (custom) {
@@ -26,7 +54,7 @@ export function prepareDelivery(config: Config, destinationId: string, message: 
     for (const m of maps) {
       if (m.secret) continue;
       const value = m.field ? values[m.field] : m.option ? d.options[m.option] : m.literal;
-      if (value === undefined && !m.omit_if_missing) throw new HubError('unsupported_content', 422);
+      if (value === undefined && !m.omit_if_missing) throw new HubError('unsupported_content', 422, { reason: 'missing_mapping_value' });
     }
   } else if (d.provider === 'bark') {
     prepared = { title: message.title, body: message.body, id: 'nh:' + sha256(deliveryId).slice(0, 48),
@@ -38,7 +66,9 @@ export function prepareDelivery(config: Config, destinationId: string, message: 
   } else if (d.provider === 'serverchan') {
     // Server酱 limits title to 32 Unicode codepoints.
     prepared = { title: [...message.title].slice(0, 32).join(''), desp: message.body + (message.url ? `\n\n${message.url}` : ''), short: [...message.body].slice(0, 64).join(''), noip: '1', channel: d.options.channel ?? '9' };
-    if (Buffer.byteLength(prepared.desp) > 32768) throw new HubError('unsupported_content', 422);
+    if (prepared.title !== message.title) warnings?.push('title_truncated_32_codepoints');
+    if (prepared.short !== message.body) warnings?.push('summary_truncated_64_codepoints');
+    if (Buffer.byteLength(prepared.desp) > 32768) throw new HubError('unsupported_content', 422, { reason: 'serverchan_desp_over_32768_bytes' });
   } else if (isGroupRobot(d.provider)) {
     prepared = prepareGroupRobotMessage(message);
   } else {

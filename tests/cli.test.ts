@@ -86,6 +86,64 @@ it('lists recent messages by source, time and type, keeping partial failures vis
     rmSync(dir, { recursive: true, force: true });
   }
 }, 20000);
+it('explains routing and provider limits without opening the queue or exposing input and credentials', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ringlet-explain-'));
+  const configPath = join(dir, 'config.local.yaml');
+  writeFileSync(join(dir, 'token'), createHash('sha256').update('test').digest('hex'));
+  writeFileSync(join(dir, 'key'), 'private-key');
+  writeFileSync(join(dir, 'robot'), JSON.stringify({ webhook_url: 'https://example.com/private-url' }));
+  const ids = ['phone', 'inbox', 'bot', 'hook'];
+  writeFileSync(configPath, JSON.stringify({
+    sources: { nas: { token_hash_file: 'token', allowed_destinations: ids } },
+    destinations: {
+      phone: { provider: 'bark', identity_version: '1', credential_file: 'key' },
+      inbox: { provider: 'serverchan', identity_version: '1', credential_file: 'key' },
+      bot: { provider: 'feishu-bot', identity_version: '1', credential_file: 'robot' },
+      hook: { provider: 'webhook', identity_version: '1', options: { url: 'https://example.com/private-url' } },
+    },
+    routes: [
+      { id: 'first', match: { type: 'backup.failed', tags_all: ['night'], metadata: { attempt: 2 } }, send_to: ids, presentation: { group: 'private-first' } },
+      { id: 'overlap', match: { source: 'nas', severity: 'error' }, send_to: ['phone'], presentation: { group: 'private-second' } },
+      { id: 'wrong', match: { type: 'backup.failed', tags_all: ['archive'], metadata: { attempt: '2' } }, send_to: ['hook'] },
+    ],
+  }));
+  const event = { type: 'backup.failed', title: 'private-title'.repeat(4), body: 'private-body', subtitle: 'private-subtitle',
+    tags: ['night'], severity: 'error', metadata: { attempt: 2, note: 'private-note' } };
+  async function explain(input: unknown, code: number, ...args: string[]) {
+    writeFileSync(join(dir, 'event.json'), JSON.stringify(input));
+    const result = await run(['route', 'explain', '--file', 'event.json', ...args], dir);
+    expect(result.code, result.output).toBe(code);
+    expect(result.output).not.toMatch(/private-|example\.com|night/);
+    expect(existsSync(join(dir, 'data'))).toBe(false);
+    return JSON.parse(result.output);
+  }
+  try {
+    const preview = await explain(event, 0, '--source', 'nas');
+    expect(preview).toMatchObject({ source: 'nas', status: 'matched', rules: [
+      { id: 'first', matched: true }, { id: 'overlap', matched: true },
+      { id: 'wrong', matched: false, checks: { type: true, tags_all: false, metadata: false } },
+    ] });
+    expect(preview.destinations).toHaveLength(4);
+    expect(preview.destinations[0]).toMatchObject({ destination: 'phone', rules: ['first', 'overlap'], presentation_rule: 'first' });
+    expect(preview.destinations[1].warnings).toEqual(expect.arrayContaining(['title_truncated_32_codepoints', 'ignored_subtitle']));
+    expect(preview.destinations[3].warnings).toContain('filtered_metadata');
+    const oversized = { ...event, body: '中'.repeat(11000) };
+    const rejected = await explain(oversized, 1);
+    expect(rejected.error.code).toBe('unsupported_content');
+    expect(rejected.destinations[1].reason).toBe('serverchan_desp_over_32768_bytes');
+    expect(rejected.destinations[2].reason).toBe('robot_payload_over_20000_bytes');
+    expect((await explain({ ...event, severity: 'info', tags: [] }, 1)).error.code).toBe('no_route');
+    expect((await explain(event, 1, '--source', 'missing')).error.code).toBe('unknown_source');
+    const hub = createHub(loadConfig(configPath));
+    try {
+      expect(() => hub.submit('nas', 'preview', oversized)).toThrow('unsupported_content');
+      const { id } = hub.submit('nas', 'preview', event);
+      expect(hub.get('nas', id)?.deliveries.map(d => d.destination)).toEqual(ids.slice().sort());
+      expect(hub.store.claim(Date.now(), ['phone'], 30000)?.prepared.group).toBe('private-first');
+    } finally { hub.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 15000);
+
 it('rejects invalid init options and preserves existing config or secrets', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'ringlet-init-'));
   try {

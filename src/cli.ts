@@ -8,6 +8,7 @@ import { createHub } from './hub.js';
 import { createApp } from './app.js';
 import { initConfig } from './init.js';
 import { listMessages } from './history.js';
+import { explainRoutes } from './routing.js';
 import { normalize } from './message.js';
 import { HubError } from './types.js';
 function print(value: unknown) { process.stdout.write(JSON.stringify(value) + '\n'); }
@@ -27,6 +28,7 @@ async function main() {
       'ringlet init [--config config.local.yaml] [--webhook-url http://127.0.0.1:8788/notify] [--port 8787]',
       'ringlet serve --config config.yaml',
       'ringlet config check --config config.yaml',
+      'ringlet route explain --file message.json [--source ID] [--config config.yaml]',
       'ringlet send --file message.json --token-file token [--key event-id] [--url http://127.0.0.1:8787]',
       'ringlet send --type TYPE --title TITLE --body BODY [--severity info|warning|error|critical] [--tag TAG]... --token-file token [--key event-id] [--url http://127.0.0.1:8787]',
       'ringlet list [--source ID] [--type TYPE] [--status STATE] [--destination ID] [--delivery-status STATE] [--since 1h] [--until TIMESTAMP] [--limit 20] [--config config.yaml]',
@@ -37,7 +39,8 @@ async function main() {
   }
   const message = { type: values.type, title: values.title, body: values.body, severity: values.severity, tags: values.tag };
   const hasMessageOptions = Object.values(message).some(value => value !== undefined);
-  const listOnly = [values.source, values.destination, values.status, values['delivery-status'], values.since, values.until, values.limit];
+  const listOnly = [values.destination, values.status, values['delivery-status'], values.since, values.until, values.limit];
+  if (command !== 'list' && command !== 'route' && values.source !== undefined) throw new HubError('invalid_source_option');
   if (command !== 'list' && listOnly.some(value => value !== undefined)) throw new HubError('list_options_require_list');
   if (command === 'list' && (argument !== undefined || [values.title, values.body, values.severity, values.tag,
     values.url, values.file, values['token-file'], values.key].some(value => value !== undefined))) throw new HubError('invalid_list_arguments');
@@ -70,6 +73,22 @@ async function main() {
     return;
   }
   const config = loadConfig(values.config!);
+  if (command === 'route' && argument === 'explain') {
+    if (positionals.length !== 2 || !values.file || values.url !== undefined || values.key !== undefined || values['token-file'] !== undefined) {
+      throw new HubError('invalid_explain_arguments');
+    }
+    const sources = Object.keys(config.sources);
+    const source = values.source ?? (sources.length === 1 ? sources[0] : undefined);
+    if (!source) throw new HubError('source_required');
+    const body = readFileSync(values.file, 'utf8');
+    if (Buffer.byteLength(body) > config.server.body_limit_bytes) throw new HubError('payload_too_large');
+    let input: unknown;
+    try { input = JSON.parse(body); } catch { throw new HubError('invalid_message'); }
+    const result = explainRoutes(config, source, normalize(input));
+    print(result);
+    if (result.error) process.exitCode = 1;
+    return;
+  }
   if (command === 'config' && argument === 'check') { print({ status: 'valid', sources: Object.keys(config.sources), destinations: Object.keys(config.destinations), routes: config.routes.length }); return; }
   if (command === 'inspect' || command === 'stats' || command === 'list') {
     const db = new Database(config.storage.path, { readonly: true, fileMustExist: true });
