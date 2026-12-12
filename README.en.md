@@ -1,37 +1,28 @@
-# Ringlet
+<p align="center">
+  <img src="assets/ringlet-icon-v3.svg" alt="Ringlet" width="104" height="104">
+</p>
+<h1 align="center">Ringlet</h1>
+<p align="center">A lightweight, self-hosted notification hub</p>
 
-[简体中文](README.md) · [![CI](https://github.com/noctylx/ringlet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noctylx/ringlet/actions/workflows/ci.yml)
+[简体中文](README.md) · [![CI](https://github.com/noctylx/ringlet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noctylx/ringlet/actions/workflows/ci.yml) · [npm](https://www.npmjs.com/package/@noctylx/ringlet) · [Quick start](#three-minute-quick-start) · [Docker Compose](docs/deployment.md#docker-compose) · [Roadmap](docs/roadmap.md)
 
-<img src="assets/ringlet-icon-v3.svg" alt="Ringlet icon with a mint ring, an outer arc at the upper left and a notification dot at the upper right" width="104" height="104">
+Send events from agents, scripts, and services to one HTTP endpoint. Ringlet uses YAML rules to route each event and records each delivery in SQLite. The service runs as a single Node.js process with a local data directory.
 
-**Self-hosted notification outbox for AI agents and scripts.**
+| Source | Event | Example route |
+| --- | --- | --- |
+| Claude Code or Codex | A Claude Code permission prompt or the end of an agent turn | Send a phone notification through Bark |
+| A cron job, backup script, or self-hosted service | A scheduled task fails | Notify ServerChan and your own webhook |
+| CI/CD or monitoring | A build fails or a service raises an alert | Post to a Feishu or Lark group and send critical alerts to a phone too |
 
-An agent runs for 40 minutes, fails, and you find out the next morning. With one HTTP request, any program can use Ringlet to route an event to Bark, ServerChan, Feishu, Lark, a webhook, or another HTTP channel. Each delivery has a record and retries independently. An idempotency key prevents duplicate submissions from queuing another delivery.
-
-- **Use your existing channels.** Bark, ServerChan, webhooks, and [Feishu and Lark custom bots](docs/providers.md#飞书与-lark-自定义机器人) are built in. Configure other HTTP services in YAML.
-- **Track each delivery.** Each destination has its own queue entry, retry schedule, and delivery record. Pending work resumes after a restart.
-- **Queue messages durably.** Ringlet deduplicates by idempotency key and writes atomically to SQLite before returning `202`.
-- **Keep deployment small.** Run one Node.js process with one SQLite data directory. Ringlet runs without Redis, an SDK, or a plugin platform.
-
-```mermaid
-flowchart LR
-    A[Agent / Script / CI] -->|POST /v1/messages| B[Auth · Validation · Idempotency]
-    B --> C[Match routing rules]
-    C --> D[(SQLite messages and deliveries)]
-    D --> E[Bounded concurrency · Independent retries]
-    E --> F[Bark / ServerChan / Webhook / HTTP]
-    D --> G[Status API / Local CLI]
-```
-
-## Use cases
-
-- Get a phone notification when a long task in Claude Code, Codex, or another AI agent finishes or fails.
-- Send results from cron jobs, backups, scrapers, and other scripts.
-- Route CI/CD and self-hosted service alerts to different channels by severity.
+Senders only need a source token and the event details. The server manages channel credentials. **If one destination accepts a message and another has a temporary failure, Ringlet retries only the failed delivery.** Pending work resumes after a restart.
 
 ## Three-minute quick start
 
-Use Node.js 22.12 or later. Ringlet is available for global installation from the public npm registry. [npm package](https://www.npmjs.com/package/@noctylx/ringlet)
+Start with Node.js 22.12+ and an empty directory. Open three terminals in that directory to test delivery and idempotency with a local webhook. You can also run the [Docker Compose demo](docs/deployment.md#docker-compose) from the repository root.
+
+### 1. Install and start Ringlet
+
+Run these commands in the first terminal.
 
 ```bash
 npm install -g @noctylx/ringlet
@@ -41,51 +32,96 @@ ringlet config check
 ringlet serve
 ```
 
-`ringlet init` creates `config.local.yaml`, `secrets/source-token`, and a token hash in the current directory. It preserves existing files and defaults to the local mock receiver at `http://127.0.0.1:8788/notify`. See the [npm installation guide](docs/deployment.md#npm-安装) for pinning a version and troubleshooting `better-sqlite3`.
+`init` creates `config.local.yaml`, `secrets/source-token`, and a token hash. It stops if it finds an existing configuration or credentials directory. Ringlet listens on `127.0.0.1:8787` by default. For version pinning and native dependency troubleshooting, see the [npm installation guide](docs/deployment.md#npm-安装).
 
-Start the mock receiver in another terminal.
+### 2. Start a local receiver
 
-```bash
-node -e 'require("node:http").createServer((req, res) => { req.on("end", () => res.writeHead(204).end()); req.resume() }).listen(8788, "127.0.0.1")'
-```
-
-In a third terminal, go to the directory where you ran `ringlet init` and submit an agent completion event.
+In the second terminal, run this Node.js command. The receiver prints the message ID and delivery ID, then replies with HTTP `204`.
 
 ```bash
-ringlet send --type agent.run.completed --title "Agent finished" --body "Ringlet test notification" --token-file secrets/source-token --key agent-run:sample-001:completed
+node -e '
+const { json } = require("node:stream/consumers")
+require("node:http").createServer(async (req, res) => {
+  try {
+    const { message_id, delivery_id } = await json(req)
+    console.log(message_id, delivery_id)
+    res.writeHead(204).end()
+  } catch { res.writeHead(400).end() }
+}).listen(8788, "127.0.0.1")'
 ```
 
-Run `ringlet inspect MESSAGE_ID` to see the result for each destination. Replace `MESSAGE_ID` with the `id` in the send response. Resending the same message with the same `--key` returns the same ID and `duplicate=true` without queuing another delivery.
+### 3. Send, inspect, and replay an event
 
-When passing fields directly, you can add `--severity` and repeat `--tag` once per tag. To submit JSON, use `--file message.json` by itself in place of the message fields. You can also call the HTTP API from any language. See the [integration guide](docs/integration.md) and [fetch example](examples/send.mjs).
+Submit a sample event in the third terminal.
 
-## Routing rules
+```bash
+ringlet send --type agent.run.completed \
+  --title "Agent finished" --body "The sample document is ready" \
+  --token-file secrets/source-token --key agent-run:sample-001:completed
+```
+
+Replace `MESSAGE_ID` with the `id` in the response to see each destination's status and attempt count.
+
+```bash
+ringlet inspect MESSAGE_ID
+ringlet stats
+```
+
+Once the second terminal prints both IDs, `inspect` should show `accepted` for `local-hook`. **Run the same `send` command again.** The response should contain the original ID and `duplicate=true`. The receiver should print just one line in total. Press `Ctrl+C` in the first two terminals when you finish.
+
+## Connect a real channel
+
+Ringlet has built-in support for Bark, ServerChan, Feishu, Lark, and webhooks. To try a Feishu group bot, replace `destinations.local-hook` in the generated `config.local.yaml`. The existing source permissions and routes already reference this destination.
+
+```yaml
+destinations:
+  local-hook:
+    provider: feishu-bot
+    identity_version: "1"
+    credential_file: ./secrets/group-robot.json
+```
+
+Follow the [group bot instructions](docs/providers.md#飞书与-lark-自定义机器人) to create the credentials file and restrict read access to the service user. Run `ringlet config check`, then `ringlet serve`. Send a new test event with `--key agent-run:sample-002:completed` and confirm that it appears in the group. Replaying the original key returns the earlier delivery record.
+
+For other HTTP services, describe requests and response handling in YAML. Presets that require signing or credentials in the URL include instructions for using a relay. [Provider reference](docs/providers.md) · [Six HTTP presets](examples/providers/README.md) · [Declarative HTTP example](examples/http-provider.example.yaml)
+
+## Route one event to multiple destinations
+
+For example, send completions to a phone and failures to both the phone and an inbox. These rules use the `device` and `inbox` destinations defined and authorized in the [full configuration example](examples/config.example.yaml).
 
 ```yaml
 routes:
   - id: agent-completed
-    match:
-      source: agent_runner
-      type: agent.run.completed
+    match: { source: agent_runner, type: agent.run.completed }
     send_to: [device]
-    presentation:
-      group: Agent run results
+  - id: agent-failed
+    match: { source: agent_runner, type: agent.run.failed }
+    send_to: [device, inbox]
 ```
 
-A rule matches when all specified `source`, `type`, `severity`, `tags_all`, and `metadata` conditions match. Ringlet combines destinations from all matching rules and queues each destination once. Delivery addresses and credentials live in the server configuration. See the [agent example](examples/config.example.yaml) for a full configuration and the [declarative HTTP example](examples/http-provider.example.yaml) for adding a channel.
+All specified `source`, `type`, `severity`, `tags_all`, and `metadata` conditions in a rule must match. Ringlet combines the destinations of all matching rules and creates one delivery per destination. Restart the service to apply configuration changes. [Configuration reference](docs/configuration.md)
 
-## How Ringlet compares
+Use `--severity` and repeat `--tag` when passing fields directly. To submit a complete JSON message, use `--file message.json` in place of those fields. Other programs can call `POST /v1/messages` and query `GET /v1/messages/{id}` with the same source bearer token. [Sender guide](docs/integration.md) · [Fetch example](examples/send.mjs) · [Agent, Actions, and cron examples](examples/integrations/README.md)
 
-- **ntfy and Gotify** provide push servers with dedicated clients. Ringlet delivers to channels you already use.
-- **Apprise** and similar notification libraries send messages in a single operation. Ringlet provides a durable queue, idempotency, per-destination retries, and delivery status queries.
+## Check delivery and troubleshoot
 
-## Current limits
+| Result | What it means and what to do |
+| --- | --- |
+| `202` / `queued` | Ringlet persisted the message and delivery tasks. Track progress with `inspect` or the status API. |
+| `accepted` | The provider accepted the request. Check the device or group to verify receipt. |
+| `retrying` | At least one destination is waiting for a retry. Check its next attempt time. |
+| `partial` | All deliveries have finished with mixed results. Inspect the error codes and attempts for the failed destinations. |
+| `422` | Check routing conditions, required fields, and channel size limits. |
+| Connection loss, `429`, or `503` | Back off and retry with **the original key and message content**. Honor `Retry-After` on `429`. |
 
-A `202` confirms that Ringlet stored the message durably. An `accepted` delivery means the provider accepted the request. Device display and read status are outside Ringlet's visibility. Delivery attempts are at least once. If a provider accepts a request and Ringlet stops before saving the result, recovery may repeat the attempt. The current release has no receipt lookup, manual retries, web UI, hot reload, or multi-instance scheduling. See the [implementation status](docs/implementation.md) and [roadmap](docs/roadmap.md).
+Ringlet deduplicates submissions per source within the key retention window. Delivery attempts follow at-least-once semantics. If a provider accepts a request and Ringlet stops before recording the result, recovery may repeat that attempt. Webhook receivers can deduplicate by `delivery_id`. [HTTP API](docs/api.md) · [Deployment and troubleshooting](docs/deployment.md)
 
 ## Run from source
 
-Use Node.js 22.12 or later and pnpm 10. Clone the [Ringlet repository](https://github.com/noctylx/ringlet), then run these commands.
+<details>
+<summary>Build and run the local example with Node.js 22.12+ and pnpm 10</summary>
+
+Clone the [Ringlet repository](https://github.com/noctylx/ringlet), then run these commands.
 
 ```bash
 cd ringlet
@@ -94,39 +130,26 @@ pnpm typecheck && pnpm test && pnpm docs:check && pnpm build
 pnpm init:local
 ```
 
-Start the mock receiver and Ringlet in separate terminals, then send the sample event in a third terminal.
+Run `pnpm mock` and `pnpm start serve --config config.local.yaml` in separate terminals. Use a third terminal for the following commands, replacing `MESSAGE_ID` with the `id` from the send response.
 
 ```bash
-pnpm mock
-```
-
-```bash
-pnpm start serve --config config.local.yaml
-```
-
-```bash
-pnpm start send --type agent.run.completed --title "Agent finished" --body "Ringlet test notification" --severity info --tag agent --tag local --token-file secrets/source-token --key agent-run:sample-002:completed
-pnpm start inspect msg_REPLACE_WITH_RESPONSE_ID --config config.local.yaml
+pnpm start send --file examples/message.minimal.json \
+  --token-file secrets/source-token --key agent-run:source-001:completed
+pnpm start inspect MESSAGE_ID --config config.local.yaml
 pnpm start stats --config config.local.yaml
 ```
 
-Local administration commands open the database read-only. Remote senders query `GET /v1/messages/{id}` with the same source bearer token. After a connection failure, `429`, or `503`, retry with the original idempotency key and message content. Tests connect only to local mock endpoints and require no provider accounts.
+Tests use temporary SQLite databases and local mock endpoints. After changing the protocol, run `pnpm docs:generate` to update OpenAPI and `pnpm docs:check` to verify the documentation.
 
-## Documentation
+</details>
+
+## More documentation
 
 | Task | Resources |
-|---|---|
-| Connect a sender | [Integration guide](docs/integration.md), [fetch example](examples/send.mjs) |
-| Understand the protocol | [HTTP API](docs/api.md), [message format](docs/message-format.md), [OpenAPI](docs/openapi.json) |
-| Configure Ringlet or add a channel | [Configuration reference](docs/configuration.md), [provider reference](docs/providers.md), [declarative HTTP example](examples/http-provider.example.yaml) |
-| Integrate agents and automation | [Integration examples](examples/integrations/README.md) |
-| Configure channel presets | [Provider presets](examples/providers/README.md) |
-| Deploy and troubleshoot | [Deployment guide](docs/deployment.md), [Docker Compose](docs/deployment.md#docker-compose), [systemd](deploy/ringlet.service) |
-| Understand the implementation | [Architecture](docs/architecture.md), [implementation status](docs/implementation.md), [roadmap](docs/roadmap.md) |
-| Contribute | [Contribution guide](CONTRIBUTING.md), [changelog](CHANGELOG.md), [public materials guidelines](docs/privacy-review.md) |
+| --- | --- |
+| Check the message contract | [Message format](docs/message-format.md) · [OpenAPI](docs/openapi.json) |
+| Deploy a single instance | [Docker Compose](docs/deployment.md#docker-compose) · [systemd](deploy/ringlet.service) |
+| Explore implementation and plans | [Architecture](docs/architecture.md) · [Features and limitations](docs/implementation.md) · [Roadmap](docs/roadmap.md) |
+| Contribute | [Contribution guide](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Public materials guidelines](docs/privacy-review.md) |
 
-Run `pnpm docs:generate` to update OpenAPI and `pnpm docs:check` to verify the generated file, references, and documentation links.
-
-## License
-
-The [MIT License](LICENSE) permits commercial use, modification, and redistribution with the copyright and license notices retained. The software is provided as is, without warranty.
+[MIT License](LICENSE)
