@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [![CI](https://github.com/noctylx/ringlet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noctylx/ringlet/actions/workflows/ci.yml)
 
-<img src="assets/ringlet-icon-v2.png" alt="Ringlet icon showing one input routed to two destinations" width="104" height="104">
+<img src="assets/ringlet-icon-v3.svg" alt="Ringlet icon with a mint ring, an outer arc at the upper left and a notification dot at the upper right" width="104" height="104">
 
 **Self-hosted notification outbox for AI agents and scripts.**
 

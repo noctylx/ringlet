@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [![CI](https://github.com/noctylx/ringlet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/noctylx/ringlet/actions/workflows/ci.yml)
 
-<img src="assets/ringlet-icon-v2.png" alt="Ringlet 图标，一条输入分发到两个目标" width="104" height="104">
+<img src="assets/ringlet-icon-v3.svg" alt="Ringlet 图标，薄荷绿圆环、左上方的外弧和右上方的通知点" width="104" height="104">
 
 **给 AI Agent 和脚本用的自托管通知路由。**
 *Self-hosted notification outbox for AI agents and scripts.*
