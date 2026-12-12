@@ -4,13 +4,17 @@ import { parse } from 'yaml';
 import { Ajv } from 'ajv';
 import { stable } from './message.js';
 import { isGroupRobot, parseGroupRobotCredentials } from './group-robot.js';
-import type { Config, HttpProvider, Mapping } from './types.js';
+import { HubError, type Config, type HttpProvider, type Mapping } from './types.js';
 const ajv = new Ajv({ strict: false });
-function assert(ok: unknown, text = 'invalid_config'): asserts ok { if (!ok) throw new Error(text); }
-function keys(o: any, allowed: string[]) { assert(o && typeof o === 'object' && !Array.isArray(o)); for (const k of Object.keys(o)) assert(allowed.includes(k), `unknown_config_field:${k}`); }
+function assert(ok: unknown, text = 'invalid_config'): asserts ok { if (!ok) throw new HubError(text); }
+function keys(o: any, allowed: string[]) { assert(o && typeof o === 'object' && !Array.isArray(o)); for (const k of Object.keys(o)) assert(allowed.includes(k), 'unknown_config_field'); }
+function readSecret(path: string) {
+  try { return readFileSync(path, 'utf8'); }
+  catch { throw new HubError('credential_unavailable'); }
+}
 function integer(n: any, min: number, max = 1e9) { assert(Number.isInteger(n) && n >= min && n <= max); }
 export function httpUrl(s: string) { const u = new URL(s); assert(['http:', 'https:'].includes(u.protocol) && !u.username && !u[['pass', 'word'].join('') as keyof URL] && !u.hash, 'invalid_endpoint'); }
-function isBuiltIn(provider: string) { return ['bark', 'serverchan', 'webhook'].includes(provider) || isGroupRobot(provider); }
+export function isBuiltIn(provider: string) { return ['bark', 'serverchan', 'webhook'].includes(provider) || isGroupRobot(provider); }
 export function validateSchema(schema: any, value: unknown) { assert(ajv.compile(schema)(value), 'invalid_provider_options_or_credentials'); }
 export function fingerprint(destination: Config['destinations'][string]) { return stable([destination.provider, destination.identity_version, destination.options]); }
 function checkExport(policy: any) {
@@ -81,23 +85,25 @@ export function parseConfig(raw: any, base = process.cwd()): Config {
     if (d.credential_file) d.credential_file = resolve(base, d.credential_file);
     if (c.providers[d.provider]) {
       validateSchema(c.providers[d.provider].options_schema, d.options);
-      const credentials = d.credential_file ? JSON.parse(readFileSync(d.credential_file, 'utf8')) : {};
+      const credentials = d.credential_file ? JSON.parse(readSecret(d.credential_file)) : {};
       validateSchema(c.providers[d.provider].credentials_schema, credentials);
     } else if (isGroupRobot(d.provider)) {
       keys(d.options, []);
       assert(d.credential_file, 'missing_credential_file');
-      parseGroupRobotCredentials(readFileSync(d.credential_file, 'utf8'));
+      const text = readSecret(d.credential_file);
+      try { parseGroupRobotCredentials(text); }
+      catch { throw new HubError('invalid_robot_credentials'); }
     } else if (d.provider === 'webhook') {
       keys(d.options, ['url','export']); httpUrl(d.options.url); if (d.options.export) checkExport(d.options.export);
     } else {
-      assert(d.credential_file, 'missing_credential_file'); assert(readFileSync(d.credential_file, 'utf8').trim().length > 0, 'empty_credential');
+      assert(d.credential_file, 'missing_credential_file'); assert(readSecret(d.credential_file).trim().length > 0, 'empty_credential');
       if (d.provider === 'bark') { keys(d.options, ['base_url','archive','level','group','ttl']); if (d.options.base_url) httpUrl(d.options.base_url); if (d.options.ttl !== undefined) integer(d.options.ttl, 0); if (d.options.archive !== undefined) assert(typeof d.options.archive === 'boolean'); if (d.options.level) assert(['passive','active','timeSensitive','critical'].includes(d.options.level)); }
       else { keys(d.options, ['channel']); if (d.options.channel !== undefined) assert(/^[0-9]+(?:\|[0-9]+)?$/.test(d.options.channel)); }
     }
   }
   for (const [id,s] of Object.entries(c.sources)) {
     assert(/^[a-z][a-z0-9_-]{0,63}$/.test(id)); keys(s, ['token_hash_file','allowed_destinations','max_expires_in_seconds','rate_limit_per_minute']);
-    s.token_hash_file = resolve(base, s.token_hash_file); s.token_hash = readFileSync(s.token_hash_file, 'utf8').trim(); assert(/^[a-f0-9]{64}$/.test(s.token_hash), 'invalid_token_hash');
+    s.token_hash_file = resolve(base, s.token_hash_file); s.token_hash = readSecret(s.token_hash_file).trim(); assert(/^[a-f0-9]{64}$/.test(s.token_hash), 'invalid_token_hash');
     assert(Array.isArray(s.allowed_destinations) && s.allowed_destinations.every(d => c.destinations[d])); s.max_expires_in_seconds ??= 86400; s.rate_limit_per_minute ??= 60;
     integer(s.max_expires_in_seconds, 1, 86400); integer(s.rate_limit_per_minute, 1);
   }
@@ -121,4 +127,16 @@ export function parseConfig(raw: any, base = process.cwd()): Config {
   function freeze(value: any) { if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(freeze); Object.freeze(value); } }
   freeze(c); return c;
 }
-export function loadConfig(path: string) { return parseConfig(parse(readFileSync(path, 'utf8')), dirname(resolve(path))); }
+export function loadConfig(path: string) {
+  let text: string;
+  try { text = readFileSync(path, 'utf8'); }
+  catch { throw new HubError('config_unavailable'); }
+  let raw: unknown;
+  try { raw = parse(text, { logLevel: 'error' }); }
+  catch { throw new HubError('invalid_yaml'); }
+  try { return parseConfig(raw, dirname(resolve(path))); }
+  catch (error) {
+    if (error instanceof HubError) throw error;
+    throw new HubError('invalid_config');
+  }
+}

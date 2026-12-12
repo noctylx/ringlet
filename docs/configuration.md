@@ -8,6 +8,31 @@ node dist/src/cli.js config check --config /etc/ringlet/config.yaml
 
 从 [完整双路示例](../examples/config.example.yaml) 开始；只在本机体验可运行 `pnpm init:local`，它会创建被 Git 忽略的配置和随机来源令牌。示例中的 `/run/secrets` 路径需自行创建或修改。
 
+## 初始化与试发
+
+以下命令适用于 v0.2 开发版。用空目录和已有的[飞书机器人凭据文件](providers.md#飞书与-lark-自定义机器人)接入备份服务。
+
+```bash
+ringlet init --template generic --source nas --provider feishu-bot --credential-file ./robot.json
+ringlet config check
+ringlet serve
+```
+
+在同目录另开终端执行 `ringlet test --key nas:test:001`。命令使用配置中的地址、端口和配置目录下的 `secrets/source-token`，通过实际 HTTP 入口试发一条固定内容的通知。用 `--config` 指定其他配置，用 `--token-file` 指定其他来源令牌。默认事件为 `ringlet.test`，初始化的 Agent 路由使用 `agent.notification`。可以用 `--type backup.failed` 指定事件类型。省略 `--key` 时每次生成新键。
+
+试发最多轮询 15 秒，输出消息 ID 和各路状态。若目标拒绝、等待重试或查询超时，命令以 1 退出，可用 `ringlet inspect MESSAGE_ID` 查看后续进度。服务继续按队列策略处理。`accepted` 表示供应商接受，收件请在目标设备或群中确认。只想验证规则时用[路由预览](design/operations.md#预览一条消息)。
+
+| 参数 | 用法 |
+| --- | --- |
+| `--template agent` | 默认生成 `agent_runner`，匹配 `agent.run.completed`、`agent.run.failed` 和 `agent.notification` |
+| `--template generic` | 默认生成 `app`，允许该来源的全部合法事件类型发往选定目标 |
+| `--source ID` | 为模板指定来源名，适用于两种模板 |
+| `--provider webhook` | 默认使用本机 `local-hook`，可指定 `--webhook-url`，默认地址为 `http://127.0.0.1:8788/notify` |
+| `--provider bark` 或 `serverchan` | 用 `--credential-file` 指向已有的纯文本设备密钥或 SendKey |
+| `--provider feishu-bot` 或 `lark-bot` | 用 `--credential-file` 指向已有的机器人 JSON 文件 |
+
+凭据参数相对当前目录解析，生成的 YAML 保存相对于配置文件的路径。将已有通道凭据放在新建的 `secrets/` 之外。`init_path_exists` 表示配置或凭据目录已存在。`invalid_yaml` 表示语法错误，`unknown_config_field` 表示存在未知字段，`credential_unavailable` 表示凭据或哈希文件不可读，`invalid_robot_credentials` 表示机器人配置或地址无效。
+
 ## 全局参数
 
 配置不存在时使用下列默认值；未知字段拒绝。

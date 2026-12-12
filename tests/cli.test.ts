@@ -144,6 +144,86 @@ it('explains routing and provider limits without opening the queue or exposing i
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 15000);
 
+it('validates channel templates and reports safe setup errors without leaving partial files', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ringlet-template-'));
+  try {
+    const secret = 'private-value';
+    writeFileSync(join(dir, 'bad.json'), `{"webhook_url":"${secret}"}`);
+    for (const [args, code] of [
+      [['--template', 'other'], 'invalid_template'],
+      [['--source', 'Invalid!'], 'invalid_source'],
+      [['--provider', 'bark'], 'missing_credential_file'],
+      [['--provider', 'serverchan', '--credential-file', 'missing'], 'credential_unavailable'],
+      [['--provider', 'feishu-bot', '--credential-file', 'bad.json'], 'invalid_robot_credentials'],
+      [['--provider', 'lark-bot', '--webhook-url', 'https://example.com'], 'invalid_init_arguments'],
+    ] as const) {
+      const result = await run(['init', ...args], dir);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.output).error.code).toBe(code);
+      expect(result.output).not.toContain(secret);
+      expect(readdirSync(dir)).toEqual(['bad.json']);
+    }
+    writeFileSync(join(dir, 'config.local.yaml'), `${secret}: 1`);
+    expect((await run(['config', 'check'], dir)).output).toBe('{"error":{"code":"unknown_config_field"}}\n');
+    writeFileSync(join(dir, 'config.local.yaml'), `${secret}: [`);
+    expect((await run(['config', 'check'], dir)).output).toBe('{"error":{"code":"invalid_yaml"}}\n');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 20000);
+
+it('tests a generic source through the running service and reports both accepted and rejected robot requests', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ringlet-test-cli-'));
+  const requests: unknown[] = [];
+  const receiver = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push(JSON.parse(body));
+    res.end(JSON.stringify({ code: requests.length === 1 ? 0 : 19024, msg: 'private-response' }));
+  });
+  receiver.listen(0, '127.0.0.1');
+  await once(receiver, 'listening');
+  const portProbe = createServer().listen(0, '127.0.0.1');
+  await once(portProbe, 'listening');
+  const port = (portProbe.address() as any).port;
+  await new Promise<void>(resolve => portProbe.close(() => resolve()));
+  let child: ChildProcess | undefined;
+  try {
+    mkdirSync(join(dir, 'local'));
+    const path = join(dir, 'local', 'config.yaml');
+    const endpoint = `http://127.0.0.1:${(receiver.address() as any).port}/private-url`;
+    writeFileSync(join(dir, 'robot.json'), JSON.stringify({ webhook_url: endpoint }));
+    const options = ['--config', path];
+    const init = await run(['init', ...options, '--template', 'generic', '--source', 'nas', '--port', String(port),
+      '--provider', 'feishu-bot', '--credential-file', 'robot.json'], dir);
+    expect(init.code, init.output).toBe(0);
+    expect(init.output + readFileSync(path, 'utf8')).not.toContain(endpoint);
+    expect(loadConfig(path).routes[0].match).toEqual({ source: 'nas' });
+    child = command(['serve', ...options], dir);
+    await ready(child);
+    const test = ['test', ...options, '--key', 'test-1'];
+    const sent = await run(test, dir);
+    expect(sent.code, sent.output).toBe(0);
+    const result = JSON.parse(sent.output);
+    expect(result).toMatchObject({ status: 'accepted', deliveries: [{ destination: 'feishu-bot', attempts: 1 }] });
+    expect(JSON.parse((await run(test, dir)).output)).toMatchObject({ id: result.id, duplicate: true });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ msg_type: 'text', content: { text: expect.stringContaining('Ringlet') } });
+    const failed = await run(['test', ...options, '--type', 'backup.failed'], dir);
+    expect(failed.code).toBe(1);
+    expect(JSON.parse(failed.output)).toMatchObject({ status: 'failed', deliveries: [{ last_error: { code: 'provider_rejected' } }] });
+    expect(sent.output + failed.output).not.toContain('private-');
+    expect(requests).toHaveLength(2);
+  } finally {
+    if (child && child.exitCode === null) {
+      const ended = once(child, 'exit');
+      child.kill('SIGTERM');
+      await ended;
+    }
+    receiver.closeAllConnections();
+    await new Promise<void>(resolve => receiver.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20000);
+
 it('rejects invalid init options and preserves existing config or secrets', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'ringlet-init-'));
   try {
@@ -263,6 +343,9 @@ it('initializes from an empty directory, delivers over HTTP, and recovers its pr
     expect(stats.code, stats.output).toBe(0);
     expect(JSON.parse(stats.output)).toEqual({ messages: { count: 1 }, deliveries: [{ status: 'accepted', count: 1 }] });
     expect(requests).toHaveLength(1);
+    const probe = await run(['test'], dir);
+    expect(probe.code, probe.output).toBe(0);
+    expect(requests[1].message.type).toBe('agent.notification');
     const stopped = once(replacement,'exit'); replacement.kill('SIGTERM'); expect((await stopped)[0]).toBe(0);
   } finally {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) { const ended=once(child,'exit'); child.kill('SIGKILL'); await ended; }

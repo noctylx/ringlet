@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { loadConfig } from './config.js';
+import { readToken, submitMessage, testNotification } from './client.js';
 import { createHub } from './hub.js';
 import { createApp } from './app.js';
 import { initConfig } from './init.js';
@@ -19,16 +19,18 @@ async function main() {
     type: { type: 'string' }, title: { type: 'string' }, body: { type: 'string' },
     severity: { type: 'string' }, tag: { type: 'string', multiple: true },
     'webhook-url': { type: 'string' }, port: { type: 'string' },
+    template: { type: 'string' }, provider: { type: 'string' }, 'credential-file': { type: 'string' },
     source: { type: 'string' }, destination: { type: 'string' }, status: { type: 'string' },
     'delivery-status': { type: 'string' }, since: { type: 'string' }, until: { type: 'string' }, limit: { type: 'string' },
   } });
   const [command = 'serve', argument] = positionals;
   if (values.help) {
     process.stdout.write([
-      'ringlet init [--config config.local.yaml] [--webhook-url http://127.0.0.1:8788/notify] [--port 8787]',
+      'ringlet init [--template agent|generic] [--source ID] [--provider webhook|bark|serverchan|feishu-bot|lark-bot] [--webhook-url URL | --credential-file PATH] [--config config.local.yaml] [--port 8787]',
       'ringlet serve --config config.yaml',
       'ringlet config check --config config.yaml',
       'ringlet route explain --file message.json [--source ID] [--config config.yaml]',
+      'ringlet test [--config config.local.yaml] [--token-file PATH] [--type TYPE] [--key event-id]',
       'ringlet send --file message.json --token-file token [--key event-id] [--url http://127.0.0.1:8787]',
       'ringlet send --type TYPE --title TITLE --body BODY [--severity info|warning|error|critical] [--tag TAG]... --token-file token [--key event-id] [--url http://127.0.0.1:8787]',
       'ringlet list [--source ID] [--type TYPE] [--status STATE] [--destination ID] [--delivery-status STATE] [--since 1h] [--until TIMESTAMP] [--limit 20] [--config config.yaml]',
@@ -39,19 +41,26 @@ async function main() {
   }
   const message = { type: values.type, title: values.title, body: values.body, severity: values.severity, tags: values.tag };
   const hasMessageOptions = Object.values(message).some(value => value !== undefined);
-  const listOnly = [values.destination, values.status, values['delivery-status'], values.since, values.until, values.limit];
-  if (command !== 'list' && command !== 'route' && values.source !== undefined) throw new HubError('invalid_source_option');
-  if (command !== 'list' && listOnly.some(value => value !== undefined)) throw new HubError('list_options_require_list');
-  if (command === 'list' && (argument !== undefined || [values.title, values.body, values.severity, values.tag,
-    values.url, values.file, values['token-file'], values.key].some(value => value !== undefined))) throw new HubError('invalid_list_arguments');
+  const configFile = values.config!;
+  function checkArguments(allowed: string[], expectedLength = 1) {
+    if (positionals.length !== expectedLength || Object.keys(values).some(key => key !== 'config' && !allowed.includes(key))) {
+      throw new HubError(`invalid_${command === 'route' ? 'explain' : command}_arguments`);
+    }
+  }
   if (command === 'init') {
-    if (positionals.length > 1 || values.url !== undefined || values.file !== undefined || values['token-file'] !== undefined || values.key !== undefined || hasMessageOptions) throw new HubError('invalid_init_arguments');
-    print(initConfig(values.config!, values['webhook-url'] ?? 'http://127.0.0.1:8788/notify', Number(values.port ?? '8787')));
+    checkArguments(['webhook-url', 'port', 'template', 'provider', 'credential-file', 'source']);
+    print(initConfig(configFile, values['webhook-url'], Number(values.port ?? '8787'), values));
     return;
   }
-  if (values.port !== undefined || values['webhook-url'] !== undefined) throw new HubError('init_options_require_init');
-  if (hasMessageOptions && command !== 'send' && command !== 'list') throw new HubError('message_options_require_send');
+  if (command === 'test') {
+    checkArguments(['token-file', 'type', 'key']);
+    const result = await testNotification(loadConfig(configFile), { ...values, config: configFile });
+    print(result);
+    if (result.status !== 'accepted') process.exitCode = 1;
+    return;
+  }
   if (command === 'send') {
+    checkArguments(['url', 'file', 'key', 'token-file', 'type', 'title', 'body', 'severity', 'tag']);
     const { file, 'token-file': tokenFile } = values;
     if (file !== undefined && hasMessageOptions) throw new HubError('send_file_conflicts_with_message_options');
     if (hasMessageOptions) {
@@ -62,21 +71,22 @@ async function main() {
     } else if (!file || !tokenFile) {
       throw new HubError('file_and_token_file_required');
     }
-    const token = readFileSync(tokenFile, 'utf8').trim();
-    const key = values.key ?? randomUUID();
-    const url = new URL('/v1/messages', values.url ?? 'http://127.0.0.1:8787');
-    if (!['http:','https:'].includes(url.protocol)) throw new HubError('invalid_url');
+    const token = readToken(tokenFile);
     const body = file ? readFileSync(file, 'utf8') : JSON.stringify(message);
-    const response = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': key }, body });
+    const response = await submitMessage(values.url ?? 'http://127.0.0.1:8787', token, values.key, body);
     print(await response.json());
     if (!response.ok) process.exitCode = 1;
     return;
   }
-  const config = loadConfig(values.config!);
+  if (command === 'list') checkArguments(['source', 'type', 'destination', 'status', 'delivery-status', 'since', 'until', 'limit']);
+  else if (command === 'route' && argument === 'explain') checkArguments(['source', 'file'], 2);
+  else if (['serve', 'config', 'inspect', 'stats'].includes(command)) {
+    if (hasMessageOptions) throw new HubError('message_options_require_send');
+    if (Object.keys(values).some(key => key !== 'config')) throw new HubError('invalid_arguments');
+  } else throw new HubError('unknown_command');
+  const config = loadConfig(configFile);
   if (command === 'route' && argument === 'explain') {
-    if (positionals.length !== 2 || !values.file || values.url !== undefined || values.key !== undefined || values['token-file'] !== undefined) {
-      throw new HubError('invalid_explain_arguments');
-    }
+    if (!values.file) throw new HubError('invalid_explain_arguments');
     const sources = Object.keys(config.sources);
     const source = values.source ?? (sources.length === 1 ? sources[0] : undefined);
     if (!source) throw new HubError('source_required');
