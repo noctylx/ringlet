@@ -118,7 +118,7 @@ routes:
 
 ## 从源码运行
 
-**v0.2 开发版** 支持本机留档、按来源查历史、预览路由和试发。上面的 npm 快速上手适用于已发布的 v0.1.0。已有实例首次用新版 `serve` 启动时会自动升级 SQLite 到 v2，请先[备份数据库和配置](docs/deployment.md#备份升级与回滚)。
+**当前开发版** 包含 v0.2 的留档和查询功能，以及 v0.3 的积压统计、单路重试和可选监控。上面的 npm 快速上手适用于已发布的 v0.1.0。已有实例首次用新版 `serve` 启动时会自动升级 SQLite 到 v2，请先[备份数据库和配置](docs/deployment.md#备份升级与回滚)。
 
 <details>
 <summary>使用 Node.js 22.12+ 和 pnpm 10 构建并运行本机示例</summary>
@@ -165,6 +165,25 @@ pnpm start list --source nas --status recorded --since 1h --config data/collecto
 ```
 
 `recorded` 表示已在本机留档，出站请求为零。需要推送异常时，给来源授权目标并添加一条 `send_to` 规则。也可以直接使用 `init --template generic` 和内置通道模板开始试发。[初始化与试发](docs/configuration.md#初始化与试发) · [仅记录与异常推送](docs/configuration.md#仅记录与异常推送) · [路由预览和历史筛选](docs/design/operations.md#预览一条消息)
+
+### 排查积压与补发
+
+用 `stats` 看有多少路正在等待调度、最久等了多久，以及失败原因。`list --delivery-status failed` 也能找到部分成功的消息。下面的命令使用默认的 `config.local.yaml`。
+
+```bash
+pnpm start stats
+pnpm start list --delivery-status failed --since 1h
+pnpm start inspect MESSAGE_ID
+```
+
+例如手机已经收到通知，群机器人拒绝了请求。修复机器人后，停止 `serve`，用 `inspect` 中机器人的 **投递 ID** 开启新一轮。重启服务后只有该目标会再次发送。
+
+```bash
+pnpm start retry DELIVERY_ID --reason "已修复机器人配置"
+pnpm start serve
+```
+
+重试保留原期限和全部尝试记录。可选的 `/metrics` 使用独立令牌，供 Prometheus 采集。[队列统计](docs/design/operations.md#判断队列是否积压) · [离线重试](docs/design/operations.md#仅重试失败目标) · [监控采集](docs/configuration.md#监控采集)
 
 ## 更多文档
 

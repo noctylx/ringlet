@@ -27,10 +27,11 @@ flowchart LR
 | src/hub.ts | 提交、来源配额、调度唤醒与并发控制 |
 | src/routing.ts | 路由匹配、目标合并、预处理与本机预览 |
 | src/history.ts | 消息状态聚合与只读历史查询 |
+| src/metrics.ts | 可选指标鉴权、事件循环采样与 Prometheus 文本输出 |
 | src/message.ts | 校验、语义预算、规范化与内容哈希 |
 | src/config.ts | YAML、凭据引用、schema 与静态授权 |
 | src/providers.ts | 无密钥 prepare、单次 send、受限响应读取 |
-| src/store.ts | 原子接收/领取/完成/恢复/清理 |
+| src/store.ts | 实例锁、接收、领取、完成、恢复、清理及离线重试事务 |
 | src/migration.ts | v1 初始结构与 v2 留档、历史查询迁移 |
 
 这些模块是当前文件结构，无独立 SDK 或动态模块加载。未来规模增长可按职责拆分，接口意图见 [模块边界](design/modules.md)。

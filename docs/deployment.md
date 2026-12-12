@@ -100,7 +100,18 @@ node dist/src/cli.js list --since 1h --delivery-status failed --config /etc/ring
 node dist/src/cli.js inspect msg_REPLACE_WITH_ID --config /etc/ringlet/config.yaml
 ```
 
-这些命令只读本地库。`stats` 给出消息总数、非零的仅记录消息数和各投递状态的计数。`list` 返回可供 `inspect` 查询的 ID，`inspect` 给出聚合状态、目标和尝试摘要。更多筛选见[运行说明](design/operations.md#查找历史通知)。
+这些命令只读本地库。`stats` 汇总活动队列、等待时间和失败原因。`list` 返回可供 `inspect` 查询的消息 ID，`inspect` 显示每路投递 ID、状态、尝试和管理操作。更多筛选见[运行说明](design/operations.md#查找历史通知)。
+
+若目标已修复并且任务仍在期限内，可在停止服务后[只重试失败的那一路](design/operations.md#仅重试失败目标)。使用 systemd 时，按服务用户身份操作同一个数据目录。
+
+```bash
+sudo systemctl stop ringlet
+sudo -u ringlet node /opt/ringlet/dist/src/cli.js retry DELIVERY_ID \
+  --config /etc/ringlet/config.yaml --reason "接收端已恢复"
+sudo systemctl start ringlet
+```
+
+重新启动后核对 `inspect` 中该目标的 `round` 和 `attempts`。`retry` 失败时也要恢复服务，按返回的错误码排查。
 
 | 现象 | 检查方向 |
 |---|---|
@@ -129,4 +140,4 @@ v0.1 程序会拒绝打开 v2 数据库。回滚时停服务，再按同一时�
 
 ## 占用测量
 
-上线后记录 `systemctl status ringlet` 的内存以及 `ps` 的 CPU/RSS，在空载、正常流量和供应商超时积压时分别观察，结合 stats 查看队列。SQLite 包含正文、任务快照与 attempts，保留时长和失败次数都会增加磁盘占用。清理会删除历史，但文件不会自动缩至最小；备份后可在停机维护窗口用 SQLite 工具处理，不要在线盲目 VACUUM。
+启用[监控采集](configuration.md#监控采集)后，在空载、正常流量和供应商超时积压时观察进程 RSS、CPU、事件循环 p99、队列占用和调度等待。也可在构建后运行[本机积压验收](design/verification.md#队列突发与恢复)。SQLite 包含正文、任务快照与 attempts，保留时长和失败次数都会增加磁盘占用。清理会删除历史，但文件不会自动缩至最小。备份后可在停机维护窗口用 SQLite 工具处理。

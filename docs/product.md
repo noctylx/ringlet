@@ -38,4 +38,4 @@ metadata/extensions 不自动出站；管理员按通道显式选择导出。标
 
 提交者在未确认接收时复用同键和原内容重试，并负责自身事件持久化/对账。核心无法恢复从未提交的事件。已接收后的 failed/expired 不应由发送者自动换键补发。
 
-管理员可用 `route explain` 预览规则、`test` 试发、`list` 查历史、`inspect` 查单条尝试、`stats` 看全局计数。详见 [实现状态](implementation.md) 与 [路线图](roadmap.md)。
+管理员可用 `route explain` 预览规则、`test` 试发、`list` 查历史、`inspect` 查单条尝试、`stats` 看积压与失败原因。修复故障后，可在原期限内按投递 ID [离线重试失败目标](design/operations.md#仅重试失败目标)。详见 [实现状态](implementation.md) 与 [路线图](roadmap.md)。

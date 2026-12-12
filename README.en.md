@@ -118,7 +118,7 @@ Ringlet deduplicates submissions per source within the key retention window. Del
 
 ## Run from source
 
-The **v0.2 development build** adds local recording, history filters, route previews, and test notifications. The npm quick start above works with the published v0.1.0 package. The first `serve` run on an existing installation upgrades SQLite to v2. [Back up the database and configuration first.](docs/deployment.md#备份升级与回滚)
+The **development build** includes v0.2 recording and history queries, plus v0.3 queue statistics, per-delivery retries, and optional monitoring. The npm quick start above works with the published v0.1.0 package. The first `serve` run on an existing installation upgrades SQLite to v2. [Back up the database and configuration first.](docs/deployment.md#备份升级与回滚)
 
 <details>
 <summary>Build and run the local example with Node.js 22.12+ and pnpm 10</summary>
@@ -165,6 +165,25 @@ pnpm start list --source nas --status recorded --since 1h --config data/collecto
 ```
 
 `recorded` means Ringlet stored the event locally with zero outbound requests. To send alerts, authorize a destination for the source and add a `send_to` rule. To start with a delivery channel, use `init --template generic` with a built-in provider. [Setup and test notifications](docs/configuration.md#初始化与试发) · [Local recording and alerts](docs/configuration.md#仅记录与异常推送) · [Route previews and history filters](docs/design/operations.md#预览一条消息)
+
+### Check the backlog and retry one delivery
+
+Use `stats` to see how many deliveries are ready, how long they have waited, and why others failed. `list --delivery-status failed` includes messages with mixed outcomes. These commands use the default `config.local.yaml`.
+
+```bash
+pnpm start stats
+pnpm start list --delivery-status failed --since 1h
+pnpm start inspect MESSAGE_ID
+```
+
+For example, your phone received a notification but a group bot rejected it. Fix the bot, stop `serve`, and use the bot's **delivery ID** from `inspect` to start a new round. Only the bot gets another attempt when you restart the service.
+
+```bash
+pnpm start retry DELIVERY_ID --reason "Fixed bot configuration"
+pnpm start serve
+```
+
+Retries preserve the original deadline and attempt history. The optional `/metrics` endpoint uses a dedicated token for Prometheus. [Queue statistics](docs/design/operations.md#判断队列是否积压) · [Offline retries](docs/design/operations.md#仅重试失败目标) · [Monitoring](docs/configuration.md#监控采集)
 
 ## More documentation
 
