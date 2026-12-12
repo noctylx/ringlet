@@ -80,22 +80,22 @@ async function main() {
   if (command !== 'serve') throw new HubError('unknown_command');
   process.umask(0o077);
   const hub = createHub(config); const app = createApp(hub);
-  let timer: ReturnType<typeof setTimeout> | undefined; let shuttingDown = false; let current: Promise<void> = Promise.resolve();
+  let shuttingDown = false;
+  let scheduler = Promise.resolve();
   async function shutdown(code: number) {
-    if (shuttingDown) return; shuttingDown = true; hub.stop(); if (timer) clearTimeout(timer);
+    if (shuttingDown) return; shuttingDown = true; hub.stop();
     const forced = setTimeout(() => { print({ event: 'shutdown_timeout' }); process.exit(1); }, 20000); forced.unref();
-    try { await Promise.all([app.close(), current]); hub.close(); clearTimeout(forced); process.exitCode = code; print({ event: 'stopped' }); }
+    try { await Promise.all([app.close(), scheduler]); hub.close(); clearTimeout(forced); process.exitCode = code; print({ event: 'stopped' }); }
     catch { print({ event: 'shutdown_failed' }); process.exit(1); }
-  }
-  function schedule() {
-    if (shuttingDown) return;
-    current = hub.tick();
-    void current.then(() => { if (!shuttingDown) timer = setTimeout(schedule, 1000); }, () => { print({ event: 'scheduler_unavailable' }); void shutdown(1); });
   }
   process.once('SIGTERM', () => { void shutdown(0); }); process.once('SIGINT', () => { void shutdown(0); });
   try {
     await app.listen({ host: config.server.host, port: config.server.port });
-    print({ event: 'ready', host: config.server.host, port: config.server.port }); schedule();
+    scheduler = hub.run().catch(() => {
+      print({ event: 'scheduler_unavailable' });
+      void shutdown(1);
+    });
+    print({ event: 'ready', host: config.server.host, port: config.server.port });
   } catch (error) { await app.close(); hub.close(); throw error; }
 }
 try { await main(); }

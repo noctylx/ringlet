@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -107,5 +108,92 @@ describe('independent retries and lease recovery', () => {
     expect(entered).toBe(2);
     await h.tick(); expect(entered).toBe(2);
     release(); await tick;
+  });
+
+  it('dispatches later arrivals to a free target before a slow request finishes', async () => {
+    const f = fixture();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const sent: string[] = [];
+    const h = hub(f.config, () => 1000, async task => {
+      sent.push(task.destination_id);
+      if (task.destination_id === 'one') await gate;
+      return { kind: 'accepted' };
+    });
+    h.submit('agent_runner', 'slow', { ...event, metadata: {} });
+    const tick = h.tick();
+    try {
+      await nextTurn();
+      expect(sent).toEqual(['one']);
+      const short = { ...event, expires_in_seconds: 2 };
+      const first = h.submit('agent_runner', 'short', short);
+      expect(h.submit('agent_runner', 'short', short).duplicate).toBe(true);
+      h.submit('agent_runner', 'another', event);
+      await nextTurn();
+      expect(sent).toEqual(['one', 'two', 'two']);
+      expect(h.get('agent_runner', first.id)?.deliveries).toEqual([
+        expect.objectContaining({ destination: 'one', status: 'pending', attempts: 0 }),
+        expect.objectContaining({ destination: 'two', status: 'accepted', attempts: 1 }),
+      ]);
+    } finally {
+      h.stop();
+      release();
+      await tick;
+    }
+    expect(sent).toEqual(['one', 'two', 'two']);
+  });
+
+  it('wakes for a due retry without another submission or a free-slot event', async () => {
+    const f = fixture();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const h = hub(f.config, () => Date.now(), async task => {
+      if (task.destination_id === 'one') await gate;
+      else if (task.attempt_count === 1) return { kind: 'retryable', code: 'busy', retryAfterMs: 10000 };
+      return { kind: 'accepted' };
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { id } = h.submit('agent_runner', 'retry', event);
+    const tick = h.tick();
+    try {
+      await nextTurn();
+      const status = () => h.get('agent_runner', id)?.deliveries.find(d => d.destination === 'two');
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(status()).toMatchObject({ status: 'retrying', attempts: 1 });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(status()).toMatchObject({ status: 'accepted', attempts: 2 });
+    } finally {
+      h.stop();
+      release();
+      await tick;
+      vi.useRealTimers();
+    }
+  });
+
+  it('wakes an idle service, respects global capacity and drains only in-flight work on stop', async () => {
+    const f = fixture();
+    const config = parseConfig({ ...f.raw, delivery: { concurrency: 1 } }, f.dir);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const sent: string[] = [];
+    const h = hub(config, () => 1000, async task => {
+      sent.push(task.destination_id);
+      await gate;
+      return { kind: 'accepted' };
+    });
+    const running = h.run();
+    try {
+      h.submit('agent_runner', 'first', { ...event, metadata: {} });
+      await nextTurn();
+      h.submit('agent_runner', 'later', event);
+      await nextTurn();
+      expect(sent).toEqual(['one']);
+    } finally {
+      h.stop();
+      release();
+      await running;
+    }
+    expect(sent).toEqual(['one']);
+    expect(h.ready()).toBe(false);
   });
 });

@@ -23,9 +23,9 @@ Ringlet 是轻量、自托管的通用通知收集与分发平台。个人和团
 - [x] [Docker 镜像与 Compose 示例](deployment.md#docker-compose)，CI 构建并测试 amd64 和 arm64。
 - [x] [集成示例](../examples/integrations/README.md)覆盖 Claude Code、Codex、GitHub Actions、cron + curl。[HTTP 通道预设](../examples/providers/README.md)覆盖飞书、钉钉、企业微信、Telegram、Discord 和 ntfy。
 
-## v0.1.1 · P0 可靠性修复
+## v0.1.1 · P0 可靠性修复（未发布）
 
-- [ ] **隔离慢通道。** 一个目标的请求仍在等待时，只要全局和另一目标都有空闲并发位，调度器就能领取后来入队或到达重试时间的任务。用挂起的模拟请求验证另一目标能在首个请求结束前开始投递，并覆盖短有效期、重复唤醒、并发上限和停机。[调度逻辑](../src/hub.ts) · [现有测试](../tests/core.test.ts)
+- [x] **隔离慢通道。** 一个目标的请求仍在等待时，只要全局和另一目标都有空闲并发位，调度器就能领取后来入队或到达重试时间的任务。回归测试覆盖短有效期、重复唤醒、并发上限和停机。[调度逻辑](../src/hub.ts) · [调度测试](../tests/core.test.ts)
 - [ ] **恢复短暂写入冲突。** 模拟 SQLite 入队写锁争用。一次提交返回 `503` 后释放写锁，验证就绪检查恢复，同键同内容重试只产生一份消息。若存储故障导致进程无法安全继续，应停止领取、收尾在途任务并以非零状态退出。[存储事务](../src/store.ts) · [故障测试](../tests/failure.test.ts)
 
 ## v0.2 · P1 通用接入与通知查询

@@ -54,6 +54,14 @@ export function createStore(config: Config, random: () => number = Math.random) 
     else status = rows.some(d => d.status === 'retrying') ? 'retrying' : rows.some(d => d.status === 'sending') ? 'sending' : 'pending';
     return { id, status, created_at: new Date(m.created_at).toISOString(), expires_at: new Date(m.expires_at).toISOString(), deliveries: rows.map(d => ({ id: d.id as string, destination: d.destination_id as string, status: d.status as string, attempts: d.attempt_count as number, deadline_at: new Date(d.deadline_at).toISOString(), ...(d.next_attempt_at && ['pending','retrying'].includes(d.status) ? { next_attempt_at: new Date(d.next_attempt_at).toISOString() } : {}), ...(d.accepted_at !== null ? { accepted_at: new Date(d.accepted_at).toISOString() } : {}), ...(d.last_error_code ? { last_error: { code: d.last_error_code } } : {}) })) };
   }
+  function nextDestination(now: number, busy: string[]) {
+    const exclude = busy.length ? `AND destination_id NOT IN (${busy.map(() => '?').join(',')})` : '';
+    return db.prepare(`
+      SELECT destination_id, next_attempt_at AS due FROM deliveries
+      WHERE status IN ('pending','retrying') AND deadline_at > ? ${exclude}
+      ORDER BY next_attempt_at, created_at, id LIMIT 1
+    `).get(now, ...busy) as { destination_id: string; due: number } | undefined;
+  }
   function claim(now: number, destinations: string[], leaseMs: number): Task | undefined {
     if (!destinations.length) return;
     return db.transaction(() => {
@@ -96,5 +104,5 @@ export function createStore(config: Config, random: () => number = Math.random) 
       db.prepare('DELETE FROM idempotency WHERE retain_until<=?').run(now);
     }).immediate();
   }
-  return { db, replay, insert, get, claim, complete, maintain, prune, close() { if (db.open) db.close(); if (lock.open) lock.close(); } };
+  return { db, replay, insert, get, nextDestination, claim, complete, maintain, prune, close() { if (db.open) db.close(); if (lock.open) lock.close(); } };
 }
