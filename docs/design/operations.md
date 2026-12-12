@@ -10,16 +10,29 @@
 
 ## 单实例与工具
 
-serve 在同目录 SQLite 辅助 .lock 文件上持有 OS 独占事务，崩溃自动释放。不得删除运行中的锁文件，不支持网络盘或多实例。inspect/stats 以只读事务查询，不显示正文与秘密。
+serve 在同目录 SQLite 辅助 .lock 文件上持有 OS 独占事务，崩溃自动释放。不得删除运行中的锁文件，不支持网络盘或多实例。list、inspect 和 stats 以只读事务查询，不显示正文与秘密。
 
 | 当前命令 | 行为 |
 |---|---|
 | config check | 读取配置/凭据并检查，不写库或发通知 |
 | serve | 持锁打开数据库并监听 HTTP，调度持久任务 |
 | send | 一次 HTTP 调用，来源认证与幂等 |
+| list | 按来源、类型、时间、目标与状态查询本机历史 |
 | inspect / stats | 只读本地状态与尝试摘要 |
 
 route explain、人工 retry、migrate、backup/restore CLI 均未实现。外部 SQLite 备份流程见部署文档；不能把设计目标当可运行命令。
+
+## 查找历史通知
+
+```bash
+ringlet list --source nas --type backup.failed --since 24h --limit 50
+ringlet list --status partial --destination team --delivery-status failed
+ringlet inspect MESSAGE_ID
+```
+
+`list` 输出 JSON 的 `messages` 数组，按接收时间和 ID 降序排列，默认 20 条，`--limit` 可取 1–500。`--since` 含起点，`--until` 不含终点。两者接受带时区的时间戳或相对当前时间的整数时长，如 `30s`、`15m`、`2h`、`7d`。时间以 Ringlet 接收消息为准。
+
+`--status` 匹配消息聚合状态。`--destination` 与 `--delivery-status` 同时使用时必须命中同一路，结果仍包含该消息的全部目标和最近的安全错误码。可以用 `id` 继续查看投递尝试。历史查询使用本机文件权限，可跨来源查询，包括已从 YAML 删除的来源。
 
 ## 健康与生命周期
 

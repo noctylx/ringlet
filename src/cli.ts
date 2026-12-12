@@ -7,6 +7,7 @@ import { loadConfig } from './config.js';
 import { createHub } from './hub.js';
 import { createApp } from './app.js';
 import { initConfig } from './init.js';
+import { listMessages } from './history.js';
 import { normalize } from './message.js';
 import { HubError } from './types.js';
 function print(value: unknown) { process.stdout.write(JSON.stringify(value) + '\n'); }
@@ -17,6 +18,8 @@ async function main() {
     type: { type: 'string' }, title: { type: 'string' }, body: { type: 'string' },
     severity: { type: 'string' }, tag: { type: 'string', multiple: true },
     'webhook-url': { type: 'string' }, port: { type: 'string' },
+    source: { type: 'string' }, destination: { type: 'string' }, status: { type: 'string' },
+    'delivery-status': { type: 'string' }, since: { type: 'string' }, until: { type: 'string' }, limit: { type: 'string' },
   } });
   const [command = 'serve', argument] = positionals;
   if (values.help) {
@@ -26,6 +29,7 @@ async function main() {
       'ringlet config check --config config.yaml',
       'ringlet send --file message.json --token-file token [--key event-id] [--url http://127.0.0.1:8787]',
       'ringlet send --type TYPE --title TITLE --body BODY [--severity info|warning|error|critical] [--tag TAG]... --token-file token [--key event-id] [--url http://127.0.0.1:8787]',
+      'ringlet list [--source ID] [--type TYPE] [--status STATE] [--destination ID] [--delivery-status STATE] [--since 1h] [--until TIMESTAMP] [--limit 20] [--config config.yaml]',
       'ringlet inspect MESSAGE_ID --config config.yaml',
       'ringlet stats --config config.yaml',
     ].join('\n') + '\n');
@@ -33,13 +37,17 @@ async function main() {
   }
   const message = { type: values.type, title: values.title, body: values.body, severity: values.severity, tags: values.tag };
   const hasMessageOptions = Object.values(message).some(value => value !== undefined);
+  const listOnly = [values.source, values.destination, values.status, values['delivery-status'], values.since, values.until, values.limit];
+  if (command !== 'list' && listOnly.some(value => value !== undefined)) throw new HubError('list_options_require_list');
+  if (command === 'list' && (argument !== undefined || [values.title, values.body, values.severity, values.tag,
+    values.url, values.file, values['token-file'], values.key].some(value => value !== undefined))) throw new HubError('invalid_list_arguments');
   if (command === 'init') {
     if (positionals.length > 1 || values.url !== undefined || values.file !== undefined || values['token-file'] !== undefined || values.key !== undefined || hasMessageOptions) throw new HubError('invalid_init_arguments');
     print(initConfig(values.config!, values['webhook-url'] ?? 'http://127.0.0.1:8788/notify', Number(values.port ?? '8787')));
     return;
   }
   if (values.port !== undefined || values['webhook-url'] !== undefined) throw new HubError('init_options_require_init');
-  if (hasMessageOptions && command !== 'send') throw new HubError('message_options_require_send');
+  if (hasMessageOptions && command !== 'send' && command !== 'list') throw new HubError('message_options_require_send');
   if (command === 'send') {
     const { file, 'token-file': tokenFile } = values;
     if (file !== undefined && hasMessageOptions) throw new HubError('send_file_conflicts_with_message_options');
@@ -63,10 +71,11 @@ async function main() {
   }
   const config = loadConfig(values.config!);
   if (command === 'config' && argument === 'check') { print({ status: 'valid', sources: Object.keys(config.sources), destinations: Object.keys(config.destinations), routes: config.routes.length }); return; }
-  if (command === 'inspect' || command === 'stats') {
+  if (command === 'inspect' || command === 'stats' || command === 'list') {
     const db = new Database(config.storage.path, { readonly: true, fileMustExist: true });
     try {
       const result = db.transaction(() => {
+        if (command === 'list') return listMessages(db, values);
         if (command === 'stats') return { messages: db.prepare('SELECT count(*) count FROM messages').get(), deliveries: db.prepare('SELECT status,count(*) count FROM deliveries GROUP BY status').all() };
         if (!argument) throw new HubError('message_id_required');
         const message = db.prepare('SELECT id,source_id,created_at,expires_at,terminal_at FROM messages WHERE id=?').get(argument);

@@ -6,6 +6,7 @@ import packageInfo from '#package.json' with { type: 'json' };
 import { migration } from './migration.js';
 import { HubError, type Config, type Message, type Prepared, type SendResult, type Task } from './types.js';
 import { sha256, stable } from './message.js';
+import { messageStatus } from './history.js';
 const terminal = ['accepted','failed','expired'];
 export function createStore(config: Config, random: () => number = Math.random) {
   mkdirSync(dirname(config.storage.path), { recursive: true, mode: 0o700 });
@@ -52,10 +53,7 @@ export function createStore(config: Config, random: () => number = Math.random) 
     const m = db.prepare('SELECT * FROM messages WHERE id=? AND source_id=?').get(id, source) as any;
     if (!m) return undefined;
     const rows = db.prepare('SELECT * FROM deliveries WHERE message_id=? ORDER BY destination_id').all(id) as any[];
-    let status: string;
-    if (rows.every(d => d.status === 'accepted')) status = 'accepted';
-    else if (rows.every(d => terminal.includes(d.status))) status = rows.some(d => d.status === 'accepted') ? 'partial' : rows.some(d => d.status === 'failed') ? 'failed' : 'expired';
-    else status = rows.some(d => d.status === 'retrying') ? 'retrying' : rows.some(d => d.status === 'sending') ? 'sending' : 'pending';
+    const status = messageStatus(rows);
     return { id, status, created_at: new Date(m.created_at).toISOString(), expires_at: new Date(m.expires_at).toISOString(), deliveries: rows.map(d => ({ id: d.id as string, destination: d.destination_id as string, status: d.status as string, attempts: d.attempt_count as number, deadline_at: new Date(d.deadline_at).toISOString(), ...(d.next_attempt_at && ['pending','retrying'].includes(d.status) ? { next_attempt_at: new Date(d.next_attempt_at).toISOString() } : {}), ...(d.accepted_at !== null ? { accepted_at: new Date(d.accepted_at).toISOString() } : {}), ...(d.last_error_code ? { last_error: { code: d.last_error_code } } : {}) })) };
   }
   function nextDestination(now: number, busy: string[]) {

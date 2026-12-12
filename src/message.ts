@@ -7,6 +7,7 @@ const ajv = new Ajv({ allErrors: true });
 const addFormats = addFormatsImport as unknown as (a: Ajv) => void;
 addFormats(ajv);
 const validate = ajv.compile(schema);
+export const isTimestamp = ajv.compile(schema.properties.occurred_at);
 export function stable(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
   if (value !== null && typeof value === 'object') return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + stable((value as any)[k])).join(',') + '}';

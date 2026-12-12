@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { loadConfig } from '../src/config.js';
+import { createHub } from '../src/hub.js';
 const installedCli = process.env.RINGLET_TEST_CLI;
 const sourceCli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 const tsx = createRequire(import.meta.url).resolve('tsx');
@@ -27,6 +29,63 @@ async function ready(child: ChildProcess) {
     child.once('exit', () => { clearTimeout(timeout); reject(new Error('CLI exited before ready: ' + output)); });
   });
 }
+it('lists recent messages by source, time and type, keeping partial failures visible by destination', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ringlet-history-'));
+  const sources = ['agent', 'nas', 'ci'];
+  for (const id of sources) writeFileSync(join(dir, id), createHash('sha256').update(id).digest('hex'));
+  const config = join(dir, 'config.local.yaml');
+  writeFileSync(config, JSON.stringify({
+    sources: Object.fromEntries(sources.map(id => [id, { token_hash_file: id, allowed_destinations: ['team', 'phone'] }])),
+    destinations: Object.fromEntries(['team', 'phone'].map(id => [id, {
+      provider: 'webhook', identity_version: '1', options: { url: `https://${id}.example.com` },
+    }])),
+    routes: [
+      { id: 'personal', match: { source: 'agent' }, send_to: ['phone'] },
+      { id: 'backup', match: { source: 'nas' }, send_to: ['phone', 'team'] },
+      { id: 'build', match: { source: 'ci' }, send_to: ['team'] },
+    ],
+  }));
+  let now = Date.now() - 7200000;
+  const hub = createHub(loadConfig(config), {
+    now: () => now,
+    send: async task => task.destination_id === 'phone' ? { kind: 'accepted' } : { kind: 'permanent_failure', code: 'provider_rejected' },
+  });
+  const message = { title: 'private-title', body: 'private-body', metadata: { host: 'private-host' } };
+  try {
+    const agent = hub.submit('agent', 'same', { ...message, type: 'agent.notification' });
+    await hub.tick();
+    now += 7100000;
+    const since = new Date(now).toISOString();
+    const event = { ...message, type: 'backup.failed' };
+    const backup = hub.submit('nas', 'same', event);
+    expect(hub.submit('nas', 'same', event)).toEqual({ id: backup.id, duplicate: true });
+    await hub.tick();
+    now++;
+    const ci = hub.submit('ci', 'same', { ...message, type: 'build.failed' });
+    await hub.tick();
+    async function list(...args: string[]) {
+      const result = await run(['list', ...args], dir);
+      expect(result.code, result.output).toBe(0);
+      expect(result.output).not.toMatch(/private-|example\.com|same/);
+      return JSON.parse(result.output).messages;
+    }
+    expect(await list('--limit', '1')).toEqual([expect.objectContaining({ id: ci.id, status: 'failed' })]);
+    expect(await list('--since', '1h', '--source', 'nas', '--type', event.type, '--status', 'partial',
+      '--destination', 'team', '--delivery-status', 'failed')).toEqual([{
+      id: backup.id, source: 'nas', type: event.type, created_at: since, status: 'partial',
+      deliveries: [{ destination: 'phone', status: 'accepted' }, { destination: 'team', status: 'failed', last_error_code: 'provider_rejected' }],
+    }]);
+    expect(await list('--destination', 'phone', '--delivery-status', 'failed')).toEqual([]);
+    expect(await list('--until', since)).toEqual([expect.objectContaining({ id: agent.id })]);
+    expect(await list('--since', since, '--type', 'agent.notification')).toEqual([]);
+    for (const args of [['--limit', '0'], ['--limit', '501'], ['--since', 'bad'], ['--status', 'bad'], ['--since', '1h', '--until', '2h']]) {
+      expect((await run(['list', ...args], dir)).output).toContain('invalid_list_arguments');
+    }
+  } finally {
+    hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20000);
 it('rejects invalid init options and preserves existing config or secrets', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'ringlet-init-'));
   try {
