@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { HubError } from './types.js';
 import type { Config, Json, Mapping, Message, Prepared, SendResult, Task, Condition } from './types.js';
-import { fingerprint, validateSchema } from './config.js';
+import { fingerprint, matchesDestination, validateSchema } from './config.js';
 import { sha256, stable } from './message.js';
 import { groupRobotSignature, isGroupRobot, parseGroupRobotCredentials, prepareGroupRobotMessage } from './group-robot.js';
 
@@ -102,7 +102,7 @@ async function readBounded(response: Response, signal: AbortSignal): Promise<str
 }
 export async function sendDelivery(config: Config, task: Task, fetcher: typeof fetch = fetch): Promise<SendResult> {
   const destination = config.destinations[task.destination_id];
-  if (!destination || ![sha256(fingerprint(destination)), sha256(JSON.stringify([destination.provider, destination.identity_version, destination.options]))].includes(task.destination_fingerprint)) return { kind: 'permanent_failure', code: 'destination_changed' };
+  if (!matchesDestination(destination, task.provider, task.destination_fingerprint)) return { kind: 'permanent_failure', code: 'destination_changed' };
   let url: string; let body: Record<string, any>; let encoding = 'json'; let method = 'POST'; const headers: Record<string, string> = {};
   try {
     let secretText = '';

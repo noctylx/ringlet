@@ -22,8 +22,9 @@ serve 在同目录 SQLite 辅助 .lock 文件上持有 OS 独占事务，崩溃�
 | test | 实际提交一条测试通知并轮询逐路结果 |
 | list | 按来源、类型、时间、目标与状态查询本机历史 |
 | inspect / stats | 只读本地状态与尝试摘要 |
+| retry | 服务停止后，按投递 ID 重新排队一条失败任务 |
 
-人工 retry、migrate、backup/restore CLI 均未实现。外部 SQLite 备份流程见部署文档。
+升级和 SQLite 备份流程见[部署文档](../deployment.md#备份升级与回滚)。
 
 ## 预览一条消息
 
@@ -64,6 +65,31 @@ ringlet inspect MESSAGE_ID
 没有符合条件的任务时，等待时间为零。若 `ready` 与 `oldest_due_seconds` 持续增长，用 `ringlet list --delivery-status pending` 和 `ringlet list --delivery-status retrying` 定位目标。`scheduled` 增长时可检查通道限流与退避时间。
 
 `failures` 按终态 `failed`、`expired` 和最后一个安全错误码汇总，按数量降序排列。每路只计一次，部分失败消息中成功的目标单独计入 `accepted`。历史清理后计数随之减少。
+
+## 仅重试失败目标
+
+1. 在运行中的实例上执行 `ringlet list --delivery-status failed`，复制消息 ID，运行 `ringlet inspect MESSAGE_ID`。从 `deliveries` 中找到失败目标的 `del_…`，检查 `last_error_code`、`deadline_at` 和 `attempts`。
+2. 修复接收端或轮换同一接收人的凭据。用 `ringlet config check` 核对配置，然后停止使用该库的 `serve` 进程。使用 systemd 时先停止对应服务。
+3. 在同一配置目录中执行以下命令。将 `DELIVERY_ID` 替换成上一步的投递 ID。自定义配置需给每条命令传相同的 `--config`。
+
+```bash
+ringlet retry DELIVERY_ID --reason "已修复接收端"
+```
+
+4. 成功结果包含 `action_id`、`message_id`、`delivery_id`、`destination_id`、`round` 和 `status=pending`。重启服务后，调度器才会发出请求。再用 `ringlet inspect MESSAGE_ID` 查每次尝试及 `admin_actions`。`--reason` 为必填单行说明，最多 256 个码点，会随历史保存在本机，填写修复措施即可。
+
+`retry` 复用原投递 ID、内容、目标、期限和重试策略。每次操作将 `round` 加一，`round_attempt_count` 从零开始，累计 `attempt_count` 和原尝试记录保留。消息重新进入活动状态，所有目标终结后重新计算历史保留期。同键重放返回当前状态。已接受的目标继续保留原结果。
+
+| 错误 | 处理 |
+| --- | --- |
+| `instance_locked` | 确认服务已停止，等待当前管理操作结束。保留 `.lock` 文件 |
+| `database_unavailable` / `not_found` | 检查配置路径、投递 ID 和历史保留期 |
+| `delivery_not_failed` | 仅 `failed` 可重新入队。运行中、已接受和已重新排队的任务均会被拒绝 |
+| `deadline_exceeded` | 任务为 `expired` 或已经到达原期限。需要新的业务事件时由来源重新决定发送内容 |
+| `destination_changed` / `unauthorized_route` | 检查目标身份、选项和来源授权。更换接收人需新建目标或提升身份版本 |
+| `unsupported_payload_version` | 检查保存的快照与程序版本是否兼容 |
+| `queue_unavailable` | 检查容量、SQLite 写入和磁盘空间，再次操作前先查当前状态 |
+| `delivery_outcome_unknown` | 历史中有未知结果、未完成尝试、网络错误、超时、响应异常或适配器异常。先核对接收端记录，确认能承担重复投递风险后可加 `--allow-unknown`，本次选择会写入操作记录 |
 
 ## 健康与生命周期
 

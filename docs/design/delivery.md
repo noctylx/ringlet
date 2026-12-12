@@ -14,12 +14,13 @@ stateDiagram-v2
     sending --> accepted: 供应商接受
     sending --> retrying: 可恢复失败/未知结果
     sending --> failed: 永久失败/预算耗尽
+    failed --> pending: 离线重试且仍在期限内
     sending --> expired: 无合理重试时间
     pending --> expired: 到期
     retrying --> expired: 到期
 ```
 
-消息有效期不因重放延期。到期不再发新请求，先前已发出的请求晚到成功仍记 accepted。没有人工重试状态转换。
+消息有效期不因重放或人工重试延期。到期不再发新请求，先前已发出的请求晚到成功仍记 accepted。`failed` 任务可在期限内[离线重新入队](operations.md#仅重试失败目标)，重用原始快照，每轮独立计算预算。
 
 ## HTTP 与退避
 

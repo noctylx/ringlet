@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { loadConfig } from './config.js';
 import { readToken, submitMessage, testNotification } from './client.js';
 import { createHub } from './hub.js';
+import { retryDelivery } from './store.js';
 import { createApp } from './app.js';
 import { initConfig } from './init.js';
 import { inspectMessage, listMessages, stats } from './history.js';
@@ -23,6 +24,7 @@ async function main() {
     'record-only': { type: 'boolean' },
     source: { type: 'string' }, destination: { type: 'string' }, status: { type: 'string' },
     'delivery-status': { type: 'string' }, since: { type: 'string' }, until: { type: 'string' }, limit: { type: 'string' },
+    reason: { type: 'string' }, 'allow-unknown': { type: 'boolean' },
   } });
   const [command = 'serve', argument] = positionals;
   if (values.help) {
@@ -37,6 +39,7 @@ async function main() {
       'ringlet send --type TYPE --title TITLE --body BODY [--severity info|warning|error|critical] [--tag TAG]... --token-file token [--key event-id] [--url http://127.0.0.1:8787]',
       'ringlet list [--source ID] [--type TYPE] [--status STATE] [--destination ID] [--delivery-status STATE] [--since 1h] [--until TIMESTAMP] [--limit 20] [--config config.yaml]',
       'ringlet inspect MESSAGE_ID --config config.yaml',
+      'ringlet retry DELIVERY_ID --reason REASON [--allow-unknown] [--config config.yaml] (offline)',
       'ringlet stats --config config.yaml',
     ].join('\n') + '\n');
     return;
@@ -78,6 +81,14 @@ async function main() {
     const response = await submitMessage(values.url ?? 'http://127.0.0.1:8787', token, values.key, body);
     print(await response.json());
     if (!response.ok) process.exitCode = 1;
+    return;
+  }
+  if (command === 'retry') {
+    if (!argument) throw new HubError('delivery_id_required');
+    checkArguments(['reason', 'allow-unknown'], 2);
+    if (!values.reason) throw new HubError('retry_reason_required');
+    process.umask(0o077);
+    print(retryDelivery(loadConfig(configFile), argument, values.reason, { allowUnknown: values['allow-unknown'] }));
     return;
   }
   if (command === 'list') checkArguments(['source', 'type', 'destination', 'status', 'delivery-status', 'since', 'until', 'limit']);
@@ -140,6 +151,6 @@ async function main() {
 try { await main(); }
 catch (error) {
   // No raw config, URL, provider response, or exception stack in operational logs.
-  const code = error instanceof HubError ? error.code : error instanceof Error && error.message === 'instance_locked' ? 'instance_locked' : 'startup_or_command_failed';
+  const code = error instanceof HubError ? error.code : 'startup_or_command_failed';
   process.stderr.write(JSON.stringify({ error: { code } }) + '\n'); process.exitCode = 1;
 }

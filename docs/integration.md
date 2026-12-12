@@ -58,7 +58,7 @@ GET 的 404 同时表示不存在、已清理或不属于当前来源，不用�
 
 启用[仅记录规则](configuration.md#仅记录与异常推送)前，确认客户端能处理 `recorded` 和空数组。只命中该规则的消息在首次 POST、重放和 GET 时均为 `recorded`。它只在本机留档，提交者无需轮询投递。`recorded`、`partial` 和 `queued` 都只用于消息级状态。
 
-accepted 仅代表供应商确认；Server酱为异步入队，当前未查询微信回执。delivery failed/expired 是已接收后的通道结果，不应通过换幂等键自动补发；当前没有管理员重试接口。
+`accepted` 仅代表供应商确认，Server酱为异步入队，当前未查询微信回执。`failed` 和 `expired` 是已接收后的通道结果，发送方应保留原幂等键。管理员可在原期限内[离线重试失败目标](design/operations.md#仅重试失败目标)。此时原消息的状态可能从 `failed` 或 `partial` 回到活动状态，查询继续使用原 ID。
 
 ## v1 兼容约定
 

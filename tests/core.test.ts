@@ -10,6 +10,7 @@ import { inspectMessage, listMessages, stats } from '../src/history.js';
 import { contentHash, normalize, sha256, stable } from '../src/message.js';
 import { parseConfig } from '../src/config.js';
 import { createHub } from '../src/hub.js';
+import { retryDelivery } from '../src/store.js';
 import type { Task, SendResult } from '../src/types.js';
 import { createApp } from '../src/app.js';
 
@@ -217,6 +218,72 @@ describe('queue statistics', () => {
     expect(JSON.stringify(snapshot)).not.toMatch(/Example|sandbox|request_timeout|agent_runner|https:/);
     h.store.prune(now + 86400000, 1000);
     expect(stats(h.store.db, now).failures).toEqual([]);
+  });
+});
+
+describe('manual delivery recovery', () => {
+  it('checks capacity, deadline, identity, current authorization and rollback before starting a round', async () => {
+    const f = fixture(1);
+    const h = hub(f.config, () => 1000, async () => ({ kind: 'permanent_failure', code: 'invalid_credentials' }));
+    const single = { ...event, metadata: {} };
+    const { id } = h.submit('agent_runner', 'failed', single);
+    await h.tick();
+    const delivery = h.get('agent_runner', id)!.deliveries[0];
+    const waiting = h.submit('agent_runner', 'waiting', single);
+    h.close();
+    const retry = (config = f.config, now = 2000) => retryDelivery(config, delivery.id, 'credentials rotated', { now: () => now });
+    expect(() => retry()).toThrow('queue_unavailable');
+    const reopened = hub(f.config, () => 2000);
+    await reopened.tick();
+    expect(reopened.get('agent_runner', waiting.id)?.status).toBe('accepted');
+    reopened.close();
+    const changed = parseConfig({ ...f.raw, destinations: {
+      ...f.raw.destinations, one: { ...f.raw.destinations.one, identity_version: '2' },
+    } }, f.dir);
+    expect(() => retry(changed)).toThrow('destination_changed');
+    const removed = parseConfig({ ...f.raw, sources: {}, routes: [] }, f.dir);
+    expect(() => retry(removed)).toThrow('unauthorized_route');
+    expect(() => retry(f.config, Date.parse(delivery.deadline_at))).toThrow('deadline_exceeded');
+    const db = new Database(f.config.storage.path);
+    try {
+      db.exec(`CREATE TRIGGER break_audit BEFORE INSERT ON admin_actions BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+      expect(() => retry()).toThrow('queue_unavailable');
+      expect(inspectMessage(db, id)).toMatchObject({
+        message: { status: 'failed', terminal_at: 1000 },
+        deliveries: [{ round: 0, round_attempt_count: 1, last_error_code: 'invalid_credentials' }], admin_actions: [],
+      });
+      db.exec('DROP TRIGGER break_audit');
+      expect(retry()).toMatchObject({ round: 1, status: 'pending' });
+      expect(inspectMessage(db, id)).toMatchObject({ admin_actions: [{ reason: 'credentials rotated' }] });
+    } finally { db.close(); }
+  });
+
+  it('requires an explicit decision for a lost attempt, preserves round budgets and never extends expired work', async () => {
+    const f = fixture();
+    const config = parseConfig({ ...f.raw, delivery: { max_attempts: 1 } }, f.dir);
+    let now = 1000;
+    const h = hub(config, () => now);
+    const { id } = h.submit('agent_runner', 'unknown', { ...event, metadata: {} });
+    const task = h.store.claim(now, ['one'], 30000)!;
+    const expired = h.submit('agent_runner', 'past', { ...event, metadata: {}, expires_in_seconds: 1 });
+    now += 31000;
+    await h.tick();
+    expect(h.get('agent_runner', id)?.status).toBe('failed');
+    const pastId = h.get('agent_runner', expired.id)!.deliveries[0].id;
+    h.close();
+    const options = { now: () => now, allowUnknown: true };
+    expect(() => retryDelivery(config, pastId, 'late', options)).toThrow('deadline_exceeded');
+    expect(() => retryDelivery(config, task.id, 'checked', { now: () => now })).toThrow('delivery_outcome_unknown');
+    expect(retryDelivery(config, task.id, 'checked', options)).toMatchObject({ round: 1 });
+    const recovered = hub(config, () => now, async () => ({ kind: 'retryable', code: 'request_timeout' }));
+    await recovered.tick();
+    expect(inspectMessage(recovered.store.db, id)).toMatchObject({
+      deliveries: [{ status: 'failed', round: 1, round_attempt_count: 1, attempt_count: 2 }],
+      attempts: [{ outcome: 'unknown' }, { round: 1, outcome: 'retryable' }],
+      admin_actions: [{ after: { allow_unknown: true } }],
+    });
+    recovered.close();
+    expect(() => retryDelivery(config, task.id, 'again', { now: () => now })).toThrow('delivery_outcome_unknown');
   });
 });
 

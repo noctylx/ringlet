@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import packageInfo from '#package.json' with { type: 'json' };
@@ -7,20 +7,29 @@ import { migrations } from './migration.js';
 import { HubError, type Config, type Message, type SendResult, type Task } from './types.js';
 import { sha256, stable } from './message.js';
 import { messageStatus } from './history.js';
+import { matchesDestination } from './config.js';
 const terminal = ['accepted','failed','expired'];
-export function createStore(config: Config, random: () => number = Math.random) {
-  mkdirSync(dirname(config.storage.path), { recursive: true, mode: 0o700 });
+
+function openQueue(config: Config, mode: 'serve' | 'retry') {
+  const path = config.storage.path;
+  if (mode === 'serve') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  else if (!existsSync(path)) throw new HubError('database_unavailable');
   // A separate SQLite file holds an OS-backed exclusive lock for the scheduler lifetime.
   // The kernel releases it on crash; no stale PID file deletion is necessary.
-  const lock = new Database(config.storage.path + '.lock');
+  const lock = new Database(path + '.lock');
   try { lock.pragma('busy_timeout = 0'); lock.exec('BEGIN EXCLUSIVE'); }
-  catch { lock.close(); throw new Error('instance_locked'); }
-  const db: Database.Database = new Database(config.storage.path);
-  db.pragma('journal_mode = WAL'); db.pragma('synchronous = FULL'); db.pragma('foreign_keys = ON'); db.pragma('busy_timeout = 250');
-  const version = db.pragma('user_version', { simple: true }) as number;
+  catch { lock.close(); throw new HubError('instance_locked'); }
+  let db: Database.Database;
+  try { db = new Database(path, { fileMustExist: mode === 'retry' }); }
+  catch (error) { lock.close(); throw error; }
   try {
-    if (version < 0 || version > migrations.length) throw new HubError('unsupported_database_version');
-    if (version < migrations.length) db.transaction(() => {
+    db.pragma('busy_timeout = 250');
+    const version = db.pragma('user_version', { simple: true }) as number;
+    if (version < 0 || version > migrations.length || (mode === 'retry' && version === 0)) throw new HubError('unsupported_database_version');
+    if (mode === 'serve') db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = FULL');
+    db.pragma('foreign_keys = ON');
+    if (mode === 'serve' && version < migrations.length) db.transaction(() => {
       for (let index = version; index < migrations.length; index++) {
         db.exec(migrations[index]);
         db.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(index + 1, Date.now());
@@ -32,6 +41,69 @@ export function createStore(config: Config, random: () => number = Math.random) 
     lock.close();
     throw error;
   }
+  return { db, close() { if (db.open) db.close(); if (lock.open) lock.close(); } };
+}
+
+function requireCapacity(db: Database.Database, config: Config, additional: number) {
+  const pending = db.prepare("SELECT count(*) FROM deliveries WHERE status IN ('pending','retrying','sending')").pluck().get() as number;
+  if (pending + additional > config.storage.max_pending_deliveries) throw new HubError('queue_unavailable', 503);
+}
+
+export function retryDelivery(config: Config, id: string, reason: string, options: { now?: () => number; allowUnknown?: boolean } = {}) {
+  if (!reason.trim()) throw new HubError('retry_reason_required');
+  if (/[\u0000-\u001f\u007f]/u.test(reason) || [...reason].length > 256) throw new HubError('invalid_retry_reason');
+  const { db, close } = openQueue(config, 'retry');
+  try {
+    return db.transaction(() => {
+      const row = db.prepare(`
+        SELECT d.message_id, m.source_id, d.destination_id, d.provider, d.destination_fingerprint, d.payload_version,
+               d.status, d.round, d.round_attempt_count, d.attempt_count, d.last_error_code, d.deadline_at
+        FROM deliveries d JOIN messages m ON m.id = d.message_id WHERE d.id = ?
+      `).get(id) as {
+        message_id: string; source_id: string; destination_id: string; provider: string; destination_fingerprint: string;
+        payload_version: number; status: string; round: number; round_attempt_count: number; attempt_count: number;
+        last_error_code: string | null; deadline_at: number;
+      } | undefined;
+      if (!row) throw new HubError('not_found', 404);
+      const now = (options.now ?? Date.now)();
+      if (row.status === 'expired' || (row.status === 'failed' && row.deadline_at <= now)) throw new HubError('deadline_exceeded');
+      if (row.status !== 'failed') throw new HubError('delivery_not_failed');
+      if (row.payload_version !== 1) throw new HubError('unsupported_payload_version');
+      if (!matchesDestination(config.destinations[row.destination_id], row.provider, row.destination_fingerprint)) {
+        throw new HubError('destination_changed');
+      }
+      if (!config.sources[row.source_id]?.allowed_destinations.includes(row.destination_id)) throw new HubError('unauthorized_route');
+      const uncertain = db.prepare(`
+        SELECT 1 FROM attempts WHERE delivery_id = ? AND
+          (outcome IN ('unknown','started') OR safe_error_code IN
+            ('network_error','request_timeout','invalid_response','response_too_large','adapter_error')) LIMIT 1
+      `).get(id);
+      if (uncertain && !options.allowUnknown) throw new HubError('delivery_outcome_unknown');
+      requireCapacity(db, config, 1);
+
+      // Preserve the delivery ID, prepared request, absolute deadline and lifetime attempt count.
+      const round = row.round + 1;
+      db.prepare(`UPDATE deliveries SET status='pending', round=?, round_attempt_count=0,
+        next_attempt_at=?, finished_at=NULL, last_error_code=NULL WHERE id=?`).run(round, now, id);
+      db.prepare('UPDATE messages SET terminal_at=NULL WHERE id=?').run(row.message_id);
+      const before = {
+        status: row.status, round: row.round, round_attempt_count: row.round_attempt_count,
+        attempt_count: row.attempt_count, last_error_code: row.last_error_code,
+      };
+      const after = { status: 'pending', round, round_attempt_count: 0, allow_unknown: options.allowUnknown ?? false };
+      const actionId = 'act_' + randomUUID();
+      db.prepare(`INSERT INTO admin_actions (id,message_id,delivery_id,action,reason,before_json,after_json,created_at)
+        VALUES (?,?,?,'retry',?,?,?,?)`).run(actionId, row.message_id, id, reason.trim(), JSON.stringify(before), JSON.stringify(after), now);
+      return { action_id: actionId, message_id: row.message_id, delivery_id: id, destination_id: row.destination_id, status: after.status, round };
+    }).immediate();
+  } catch (error) {
+    if (error instanceof HubError) throw error;
+    throw new HubError('queue_unavailable', 503);
+  } finally { close(); }
+}
+
+export function createStore(config: Config, random: () => number = Math.random) {
+  const { db, close } = openQueue(config, 'serve');
   function isBusy(error: unknown) {
     return error instanceof Database.SqliteError && /^SQLITE_BUSY(?:_|$)/.test(error.code)
       && db.open && !db.inTransaction;
@@ -58,8 +130,7 @@ export function createStore(config: Config, random: () => number = Math.random) 
         if (count >= config.storage.max_recorded_messages) throw new HubError('queue_unavailable', 503);
       } else {
         if (!tasks.length) throw new HubError('no_route', 422);
-        const pending = db.prepare("SELECT count(*) FROM deliveries WHERE status IN ('pending','retrying','sending')").pluck().get() as number;
-        if (pending + tasks.length > config.storage.max_pending_deliveries) throw new HubError('queue_unavailable', 503);
+        requireCapacity(db, config, tasks.length);
       }
       const deadline = now + message.expires_in_seconds * 1000;
       db.prepare(`INSERT INTO messages (id,source_id,canonical_json,content_hash,route_revision,created_at,expires_at,terminal_at,record_only)
@@ -128,5 +199,5 @@ export function createStore(config: Config, random: () => number = Math.random) 
       db.prepare('DELETE FROM idempotency WHERE retain_until<=?').run(now);
     }).immediate();
   }
-  return { db, isBusy, replay, insert, get, nextDestination, claim, complete, maintain, prune, close() { if (db.open) db.close(); if (lock.open) lock.close(); } };
+  return { db, isBusy, replay, insert, get, nextDestination, claim, complete, maintain, prune, close };
 }

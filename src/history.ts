@@ -62,11 +62,17 @@ export function inspectMessage(db: Database.Database, id: string) {
     FROM messages WHERE id=?`).get(id) as { record_only: number } | undefined;
   if (!row) throw new HubError('not_found', 404);
   const { record_only, ...message } = row;
-  const deliveries = db.prepare(`SELECT id,destination_id,provider,status,attempt_count,deadline_at,next_attempt_at,last_error_code
+  const deliveries = db.prepare(`SELECT id,destination_id,provider,status,attempt_count,round,round_attempt_count,deadline_at,next_attempt_at,last_error_code
     FROM deliveries WHERE message_id=? ORDER BY destination_id`).all(id) as { status: string }[];
-  const attempts = db.prepare(`SELECT a.delivery_id,a.attempt_no,a.outcome,a.safe_error_code,a.http_status,a.started_at,a.finished_at
+  const attempts = db.prepare(`SELECT a.delivery_id,a.attempt_no,a.round,a.outcome,a.safe_error_code,a.http_status,a.started_at,a.finished_at
     FROM attempts a JOIN deliveries d ON d.id=a.delivery_id WHERE d.message_id=? ORDER BY a.started_at,a.attempt_no`).all(id);
-  return { message: { ...message, status: messageStatus(deliveries, record_only) }, deliveries, attempts };
+  const actions = db.prepare<[string], {
+    id: string; delivery_id: string; action: string; reason: string; created_at: number; before_json: string; after_json: string;
+  }>(`SELECT id,delivery_id,action,reason,created_at,before_json,after_json FROM admin_actions
+      WHERE message_id=? ORDER BY created_at,rowid`).all(id);
+  const admin_actions = actions.map(({ before_json, after_json, ...action }) =>
+    ({ ...action, before: JSON.parse(before_json), after: JSON.parse(after_json) }));
+  return { message: { ...message, status: messageStatus(deliveries, record_only) }, deliveries, attempts, admin_actions };
 }
 
 interface ListOptions {

@@ -11,7 +11,8 @@
 | deliveries | 每消息/目标唯一，保存内容/传输/重试快照、状态、期限、租约与结果 |
 | attempts | 每投递尝试序号，started/accepted/retryable/permanent_failure/unknown |
 | schema_migrations | 当前初始化版本记录 |
-| receipt_tasks / admin_actions | 为后续回执与管理功能预留，当前不使用 |
+| admin_actions | 本机重试的操作 ID、投递 ID、时间、原因、操作前后状态和轮次 |
+| receipt_tasks | 为后续回执功能预留 |
 
 清理消息级联删除投递与尝试，幂等墓碑可继续阻止重发。推送消息终态时间由全部目标终结后确定。仅记录消息写入 `record_only=1` 和 `terminal_at=created_at`，省略投递行。两者都从终态时间计算历史保留期。
 
@@ -28,6 +29,8 @@
 完成匹配 ID + sending + lease_token，旧租约写回无效。accepted 保存时间；永久错误/预算耗尽为 failed；可重试且下次时间早于期限为 retrying，否则 expired。完成 attempt 与任务状态在同一事务内。
 
 租约到期且非 active 的任务，其 started attempt 标 unknown，再按预算/期限处理。unknown 仍占预算，无法证明远端未接收。重启等待 lease_until，不直接重发所有 sending。
+
+离线 `retry` 与 `serve` 使用同一个独占锁。它只打开已有的 v1 或 v2 库，版本迁移由 `serve` 负责。在 `BEGIN IMMEDIATE` 内校验状态、期限、快照版本、当前目标身份、来源授权、历史结果和剩余容量，再重置指定任务的本轮计数、清空消息终态时间并写入 `admin_actions`。写入失败时整体回滚。操作记录跟随消息级联清理。
 
 ## 清理与恢复
 

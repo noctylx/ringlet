@@ -124,7 +124,7 @@ Content-Type: application/json
 
 来源可见接收端别名和安全摘要，不返回原始供应商响应、凭据、含凭据的 URL 或回执查询密钥。历史查询、详细尝试记录与全局统计通过本机 list、inspect 和 stats CLI 提供。
 
-每路 deadline_at 表示当前任务的投递期限，初始等于消息 expires_at；后续管理员延期功能可使两者不同，当前版本尚未实现。attempts 为累计次数，不因人工新轮次清零。回执查询不改变 accepted；未来可以附加独立的 receipt 状态与安全摘要（当前无回执查询），不声明设备展示或已读。
+每路 `deadline_at` 表示投递期限，当前等于消息 `expires_at`。管理员[离线重试](design/operations.md#仅重试失败目标)时保留该期限、投递 ID 和累计 `attempts`，该路状态从 `failed` 回到 `pending`。来源可继续用原消息 ID 查询。`accepted` 仅代表供应商确认。
 
 ## 错误
 

@@ -266,6 +266,88 @@ it('collects a notification locally with no outbound requests or delivery attemp
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 20000);
 
+it('requeues only a failed delivery offline and audits its new round against the original snapshot', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ringlet-retry-'));
+  const configFile = join(dir, 'config.local.yaml');
+  const requests: { path: string; body: unknown }[] = [];
+  let repaired = false;
+  const receiver = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push({ path: req.url!, body: JSON.parse(body) });
+    res.writeHead(req.url === '/second' && !repaired ? 400 : 204).end();
+  }).listen(0, '127.0.0.1');
+  await once(receiver, 'listening');
+  const base = `http://127.0.0.1:${(receiver.address() as any).port}`;
+  writeFileSync(join(dir, 'hash'), createHash('sha256').update('sample').digest('hex'));
+  const raw = {
+    sources: { ci: { token_hash_file: 'hash', allowed_destinations: ['first', 'second'] } },
+    destinations: Object.fromEntries(['first', 'second'].map(id => [id, {
+      provider: 'webhook', identity_version: '1', options: { url: `${base}/${id}` },
+    }])),
+    routes: [{ id: 'all', match: {}, send_to: ['first', 'second'] }],
+  };
+  const message = { type: 'ci.failed', title: 'private-title', body: 'private-body' };
+  writeFileSync(configFile, JSON.stringify(raw));
+  let hub = createHub(loadConfig(configFile));
+  try {
+    const { id } = hub.submit('ci', 'original', message);
+    await hub.tick();
+    const state = hub.get('ci', id)!;
+    expect(state.status).toBe('partial');
+    const [accepted, failed] = state.deliveries;
+    const retry = ['retry', failed.id, '--reason', 'receiver_fixed'];
+    expect((await run(retry, dir)).output).toContain('instance_locked');
+    hub.close();
+    expect((await run(['retry', failed.id], dir)).output).toContain('retry_reason_required');
+    expect((await run(['retry', accepted.id, '--reason', 'receiver_fixed'], dir)).output).toContain('delivery_not_failed');
+    writeFileSync(configFile, JSON.stringify({ ...raw, routes: [] }));
+    repaired = true;
+    const result = await run(retry, dir);
+    expect(result.code, result.output).toBe(0);
+    expect(result.output).not.toMatch(/private-|http:|receiver_fixed/);
+    expect(JSON.parse(result.output)).toMatchObject({
+      message_id: id, delivery_id: failed.id, destination_id: 'second', status: 'pending', round: 1,
+    });
+    expect((await run(retry, dir)).output).toContain('delivery_not_failed');
+    expect(requests).toHaveLength(2);
+    const inspection = await run(['inspect', id], dir);
+    expect(inspection.output).not.toMatch(/private-|http:/);
+    expect(JSON.parse(inspection.output)).toMatchObject({
+      message: { status: 'pending', terminal_at: null },
+      admin_actions: [{
+        action: 'retry', reason: 'receiver_fixed', delivery_id: failed.id,
+        before: { status: 'failed', round: 0, last_error_code: 'provider_rejected' },
+        after: { status: 'pending', round: 1 },
+      }],
+    });
+    hub = createHub(loadConfig(configFile));
+    expect(hub.submit('ci', 'original', message)).toEqual({ id, duplicate: true });
+    await hub.tick();
+    expect(requests.filter(r => r.path === '/first')).toHaveLength(1);
+    const second = requests.filter(r => r.path === '/second');
+    expect(second).toHaveLength(2);
+    expect(second[1]).toEqual(second[0]);
+    expect(hub.get('ci', id)).toMatchObject({
+      status: 'accepted', expires_at: state.expires_at,
+      deliveries: [{ id: accepted.id, attempts: 1 }, { id: failed.id, attempts: 2, deadline_at: failed.deadline_at }],
+    });
+    const final = JSON.parse((await run(['inspect', id], dir)).output);
+    expect(final.message.terminal_at).toBeTypeOf('number');
+    expect(final.deliveries[1]).toMatchObject({ round: 1, round_attempt_count: 1 });
+    expect(final.attempts.filter((row: { delivery_id: string }) => row.delivery_id === failed.id)).toMatchObject([
+      { round: 0, attempt_no: 1, outcome: 'permanent_failure' },
+      { round: 1, attempt_no: 2, outcome: 'accepted' },
+    ]);
+    expect(JSON.parse((await run(['stats'], dir)).output).failures).toEqual([]);
+  } finally {
+    hub.close();
+    receiver.closeAllConnections();
+    await new Promise<void>(resolve => receiver.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 25000);
+
 it('rejects invalid init options and preserves existing config or secrets', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'ringlet-init-'));
   try {

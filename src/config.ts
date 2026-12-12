@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { parse } from 'yaml';
 import { Ajv } from 'ajv';
-import { stable } from './message.js';
+import { sha256, stable } from './message.js';
 import { isGroupRobot, parseGroupRobotCredentials } from './group-robot.js';
 import { HubError, type Config, type HttpProvider, type Mapping } from './types.js';
 const ajv = new Ajv({ strict: false });
@@ -17,6 +17,12 @@ export function httpUrl(s: string) { const u = new URL(s); assert(['http:', 'htt
 export function isBuiltIn(provider: string) { return ['bark', 'serverchan', 'webhook'].includes(provider) || isGroupRobot(provider); }
 export function validateSchema(schema: any, value: unknown) { assert(ajv.compile(schema)(value), 'invalid_provider_options_or_credentials'); }
 export function fingerprint(destination: Config['destinations'][string]) { return stable([destination.provider, destination.identity_version, destination.options]); }
+export function matchesDestination(destination: Config['destinations'][string] | undefined, provider: string, expected: string) {
+  if (!destination || destination.provider !== provider) return false;
+  if (sha256(fingerprint(destination)) === expected) return true;
+  // Older task fingerprints used the original configuration's object key order.
+  return sha256(JSON.stringify([destination.provider, destination.identity_version, destination.options])) === expected;
+}
 function checkExport(policy: any) {
   keys(policy, ['metadata_keys','extension_namespaces']);
   for (const name of ['metadata_keys','extension_namespaces']) if (policy[name] !== undefined) {
